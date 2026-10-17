@@ -222,6 +222,6 @@ def run(csv_path, K):
 
 
 if __name__ == "__main__":
-    csv = sys.argv[1] if len(sys.argv) > 1 else os.path.join("data", "integrated_data.csv")
+    csv = sys.argv[1] if len(sys.argv) > 1 else os.path.join("data", "integrated_data_rebuilt.csv")
     K = int(sys.argv[2]) if len(sys.argv) > 2 else 20   # [v2] پیش‌فرض ۲۰ مطابق مقاله
     run(csv, K)

@@ -4,7 +4,9 @@
 #   .\run_all.ps1 -K 5            # fewer seeds for a quick run
 #   $env:OASIS_LABEL_MODE="landmark"; .\run_all.ps1 -Out results_landmark
 param(
-    [string]$Csv = "data/integrated_data.csv",
+    [string]$Source = "data/integrated_data.csv",
+    [string]$Raw = "data/raw",
+    [string]$Csv = "data/integrated_data_rebuilt.csv",
     [int]$K = 20,
     [string]$Out = "results"
 )
@@ -18,6 +20,7 @@ if (($Out -ne "results") -and (Test-Path "results")) {
 }
 
 $steps = @(
+    @("rebuild_features.py", $Source, $Raw, $Csv),
     @("oasis_prognosis_data.py", $Csv),
     @("lgbm_baseline.py", $Csv),
     @("grud_model.py", $Csv),
@@ -33,7 +36,8 @@ $steps = @(
     @("missingness_robustness.py", $Csv, "$K"),
     @("make_figures.py"),
     @("make_figures_extended.py", $Csv),
-    @("make_paradox_figure.py")
+    @("make_paradox_figure.py"),
+    @("clinical_metrics.py")
 )
 
 foreach ($s in $steps) {

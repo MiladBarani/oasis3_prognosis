@@ -47,7 +47,7 @@ import pandas as pd
 # ستون‌های ویژگی (۲۲ ویژگی؛ CDRTOT/CDRSUM/Label/ID حذف شده‌اند).
 # PARKSIGN (۹۸٪ گمشده) از ابتدا حذف است.
 FEATURE_COLS: List[str] = [
-    "Memory_Score", "LOGIMEM", "ANIMALS", "VEG", "digfor", "digback",
+    "MMSE", "LOGIMEM", "ANIMALS", "VEG", "digfor", "digback",
     "GDS_Total", "NPI_Apathy", "BEAPATHY", "GAITDIS", "FAQ_Score",
     "Gender", "Education", "APOE_risk", "Age", "SES",
     "HEIGHT", "WEIGHT", "BPSYS", "BPDIAS", "MOMDEM", "DADDEM",
@@ -64,12 +64,12 @@ SENTINEL_VALUES = [999, 999.0]
 # در نسخهٔ قبل فقط 999 حذف می‌شد و کدهای «نامعلوم/ارزیابی‌نشده» NACC/UDS
 # (9 در آیتم‌های دودویی، 88.8/99/9999 در قد، 888 در وزن/فشار خون، و مقادیر غیرممکن)
 # به‌عنوان مقدار واقعی با mask=1 وارد مدل می‌شدند.
-# FAQ (۱۰ آیتم × 0..3 → 0..30) و GDS (۱۵ آیتمی → 0..15) در CSV مقادیر خارج از بازه
-# دارند (تا 90 و 29) — احتمالاً کدهای آیتمی 8/9 در جمع لحاظ شده‌اند. این مقادیر
-# NaN می‌شوند؛ اصلاح کامل نیازمند بازسازی جمع از داده‌های آیتمی UDS است.
+# [v2.1] FAQ و GDS دیگر از CSV یکپارچه خوانده نمی‌شوند؛ rebuild_features.py آن‌ها را از
+# فرم‌های آیتمی UDS (B7 و B6) بازسازی می‌کند و Memory_Score را به MMSE تغییر نام می‌دهد.
+# بازه‌های زیر فقط محافظ‌اند.
 BINARY_COLS = ["NPI_Apathy", "BEAPATHY", "GAITDIS", "MOMDEM", "DADDEM"]
 VALID_RANGES: Dict[str, Tuple[float, float]] = {
-    "Memory_Score": (0, 30),     # بازهٔ 0..30 (رفتاری شبیه MMSE)
+    "MMSE": (0, 30),
     "LOGIMEM": (0, 25),
     "ANIMALS": (0, 77),
     "VEG": (0, 77),
@@ -455,7 +455,7 @@ class LeakFreeImputerScaler:
 
 if __name__ == "__main__":
     import sys
-    csv = sys.argv[1] if len(sys.argv) > 1 else "integrated_data.csv"
+    csv = sys.argv[1] if len(sys.argv) > 1 else os.path.join("data", "integrated_data_rebuilt.csv")
 
     ds = build_prognosis_dataset(csv)
     tr, te = patient_level_split(ds, test_size=0.3, random_state=42)

@@ -88,7 +88,7 @@ def verdict(sim: float) -> str:
     return "FAIL"
 
 
-def run(csv_path: str = os.path.join("data", "integrated_data.csv")):
+def run(csv_path: str = os.path.join("data", "integrated_data_rebuilt.csv")):
     os.makedirs(XAI_DIR, exist_ok=True)
     model, X, y, pid, feats, F = load_assets()
     T = X.shape[1]
@@ -214,5 +214,5 @@ def run(csv_path: str = os.path.join("data", "integrated_data.csv")):
 
 if __name__ == "__main__":
     import sys
-    csv = sys.argv[1] if len(sys.argv) > 1 else os.path.join("data", "integrated_data.csv")
+    csv = sys.argv[1] if len(sys.argv) > 1 else os.path.join("data", "integrated_data_rebuilt.csv")
     run(csv)

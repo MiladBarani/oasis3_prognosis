@@ -273,5 +273,5 @@ def run(csv_path: str):
 
 if __name__ == "__main__":
     import sys
-    csv = sys.argv[1] if len(sys.argv) > 1 else os.path.join("data", "integrated_data.csv")
+    csv = sys.argv[1] if len(sys.argv) > 1 else os.path.join("data", "integrated_data_rebuilt.csv")
     run(csv)
