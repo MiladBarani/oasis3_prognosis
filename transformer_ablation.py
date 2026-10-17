@@ -43,8 +43,13 @@ RESULTS_DIR = "results"
 
 
 def set_seeds(seed: int = RANDOM_STATE):
-    np.random.seed(seed)
-    tf.random.set_seed(seed)
+    # [v2] کنترل کامل بذر در Keras 3 (random پایتون + numpy + tf)؛ قبلاً با همان seed
+    # نتایج متفاوت (تا ~0.07 در متریک‌ها) به دست می‌آمد.
+    keras.utils.set_random_seed(seed)
+    try:
+        tf.config.experimental.enable_op_determinism()
+    except Exception:
+        pass
 
 
 # ==================================================================
@@ -167,8 +172,12 @@ def run(csv_path: str, n_folds: int = 5):
     skf = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=RANDOM_STATE)
     fold_metrics = []
     for k, (tri, vai) in enumerate(skf.split(Xtr, ytr), 1):
-        model = train_one(Xtr[tri], Mtr[tri], ytr[tri], T, F, seed=RANDOM_STATE + k)
-        prob = model.predict([Xtr[vai], Mtr[vai]], verbose=0).ravel()
+        # [v2] imputer/scaler فقط روی بخش train همین fold (fold-internal واقعی)
+        f_imp = LeakFreeImputerScaler().fit(tr.values[tri], tr.mask[tri])
+        Xf_tr = f_imp.transform(tr.values[tri], tr.mask[tri])
+        Xf_va = f_imp.transform(tr.values[vai], tr.mask[vai])
+        model = train_one(Xf_tr, Mtr[tri], ytr[tri], T, F, seed=RANDOM_STATE + k)
+        prob = model.predict([Xf_va, Mtr[vai]], verbose=0).ravel()
         m = binary_metrics(ytr[vai], prob)
         fold_metrics.append(m)
         print(f"    fold {k}: ROC-AUC={m['roc_auc']:.3f}  PR-AUC={m['pr_auc']:.3f}  "
@@ -193,6 +202,14 @@ def run(csv_path: str, n_folds: int = 5):
     print(f"    PR-AUC  : {test_m['pr_auc']:.3f}  (95% CI: {ap_lo:.3f}–{ap_hi:.3f})")
     for c in ["balanced_accuracy", "f1", "mcc", "sensitivity", "specificity"]:
         print(f"    {c:18s}: {test_m[c]:.3f}")
+
+    # [v2] مدل و احتمال‌های test ذخیره می‌شوند تا confusion_consistent.py و شکل‌ها از
+    # همین اجرا استفاده کنند (قبلاً یک آموزشِ جداگانه اعداد مقاله را می‌ساخت).
+    art = os.path.join(RESULTS_DIR, "artifacts")
+    os.makedirs(art, exist_ok=True)
+    final.save(os.path.join(art, "transformer_model.keras"))
+    np.savez(os.path.join(art, "transformer_test_probs.npz"), prob=prob_te, y_test=yte,
+             pid_test=te.pid.astype(str))
 
     out = {"cv": cv, "test": test_m,
            "test_ci": {"roc_auc": [auc_lo, auc_hi], "pr_auc": [ap_lo, ap_hi]}}

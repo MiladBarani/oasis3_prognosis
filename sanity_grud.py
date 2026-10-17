@@ -42,6 +42,7 @@ from oasis_prognosis_data import build_prognosis_dataset, patient_level_split
 from xai_grud import (
     load_assets, predict_prob, METHODS,
     saliency, smoothgrad, grad_input, integrated_gradients, occlusion,
+    observed_features, spearman_row,
 )
 
 XAI_DIR = os.path.join("results", "xai")
@@ -57,11 +58,15 @@ def all_methods(model, X, F) -> Dict[str, np.ndarray]:
     }
 
 
-def mean_similarity(a: np.ndarray, b: np.ndarray) -> float:
-    """میانگین Spearman بین دو مجموعه توضیح (هر ردیف یک بیمار)."""
+def mean_similarity(a: np.ndarray, b: np.ndarray, obs=None) -> float:
+    """میانگین Spearman بین دو مجموعه توضیح (هر ردیف یک بیمار).
+
+    [v2] با obs (خروجی observed_features) فقط ویژگی‌های مشاهده‌شدهٔ هر بیمار مقایسه
+    می‌شوند تا صفرهای ساختاریِ مشترک شباهت را مصنوعی بالا نبرند.
+    """
     rhos = []
     for i in range(a.shape[0]):
-        r, _ = spearmanr(a[i], b[i])
+        r = spearman_row(a[i], b[i], None if obs is None else obs[i])
         if not np.isnan(r):
             rhos.append(r)
     return float(np.mean(rhos)) if rhos else float("nan")
@@ -92,6 +97,7 @@ def run(csv_path: str = os.path.join("data", "integrated_data.csv")):
     # توضیح‌های مدلِ آموزش‌دیده
     print("\n  توضیح‌های مدل آموزش‌دیده...")
     orig = all_methods(model, X, F)
+    obs = observed_features(X, F)
     auc_trained = roc_auc_score(y, predict_prob(model, X))
 
     # ── تست ۱: randomization کامل (میانگین روی چند seed) ──
@@ -108,12 +114,16 @@ def run(csv_path: str = os.path.join("data", "integrated_data.csv")):
         auc_rands.append(roc_auc_score(y, predict_prob(rand, X)))
         rand_attr = all_methods(rand, X, F)
         for m in METHODS:
-            sim_accum[m].append(mean_similarity(orig[m], rand_attr[m]))
+            sim_accum[m].append(mean_similarity(orig[m], rand_attr[m], obs))
     auc_rand = float(np.mean(auc_rands))
     auc_rand_std = float(np.std(auc_rands))
     print(f"    AUC مدل آموزش‌دیده: {auc_trained:.3f}   |   "
           f"AUC مدل تصادفی (میانگینِ {len(RAND_SEEDS)} seed): "
           f"{auc_rand:.3f} ± {auc_rand_std:.3f}")
+    # [v2] میانگینِ AUC انحراف‌های دو طرف ۰.۵ را خنثی می‌کند (مثلاً 0.264 و 0.634)؛
+    # چون انتساب‌ها قدرمطلق‌اند، مدلِ معکوس هم «اطلاعات‌دار» است → |AUC−0.5| گزارش می‌شود.
+    auc_absdev = float(np.mean(np.abs(np.array(auc_rands) - 0.5)))
+    print(f"    AUC هر seed: {[round(a, 3) for a in auc_rands]}   میانگین |AUC−0.5| = {auc_absdev:.3f}")
     print(f"    (AUC تصادفی باید نزدیک ۰.۵ باشد تا تست معتبر باشد)\n")
 
     full_results = {}
@@ -135,16 +145,17 @@ def run(csv_path: str = os.path.join("data", "integrated_data.csv")):
     casc.set_weights(model.get_weights())
     cascade_results = {m: [] for m in METHODS}
     stage_names = []
-    rng = np.random.default_rng(7)
+    # [v2] re-initialization واقعی: وزن‌های هر لایه از یک مدلِ هم‌معماریِ تازه (با
+    # initializerهای خود لایه) کپی می‌شوند؛ قبلاً با N(0, 0.1) جایگزین می‌شدند.
+    fresh = randomized_like(model, T, F, seed=7)
     for li, layer in enumerate(cascade_layers):
-        # وزن‌های این لایه را با مقادیر تصادفی (هم‌شکل) جایگزین کن
-        target = casc.layers[[l.name for l in casc.layers].index(layer.name)]
-        new_w = [rng.normal(0, 0.1, w.shape).astype(w.dtype) for w in target.get_weights()]
-        target.set_weights(new_w)
+        idx = model.layers.index(layer)
+        target = casc.layers[idx]
+        target.set_weights(fresh.layers[idx].get_weights())
         stage_names.append(layer.name)
         attr_c = all_methods(casc, X, F)
         for m in METHODS:
-            cascade_results[m].append(mean_similarity(orig[m], attr_c[m]))
+            cascade_results[m].append(mean_similarity(orig[m], attr_c[m], obs))
     print(f"    مراحل (تجمعی): {stage_names}")
     for m in METHODS:
         seq = " → ".join(f"{v:.2f}" for v in cascade_results[m])
@@ -161,7 +172,10 @@ def run(csv_path: str = os.path.join("data", "integrated_data.csv")):
     rng = np.random.default_rng(42)
     y_perm = rng.permutation(tr.y)
     print("    آموزش مدل روی برچسب‌های permute‌شده...")
-    perm_model = train_one(Xtr_full, y_perm, T, F, seed=RANDOM_STATE)
+    # [v2] seed متفاوت از مدل اصلی (قبلاً همان seed=42 → همان مقداردهی اولیه) و آموزش
+    # با تعداد epoch ثابت بدون early stopping روی برچسب‌های تصادفی (مطابق Adebayo et al.)
+    perm_model = train_one(Xtr_full, y_perm, T, F, seed=RANDOM_STATE + 1000,
+                           fixed_epochs=60)
     auc_perm = roc_auc_score(y, predict_prob(perm_model, X))   # روی برچسب‌های واقعی test
     print(f"    AUC مدلِ permute‌شده روی برچسب واقعی: {auc_perm:.3f} "
           f"(باید نزدیک ۰.۵ باشد → چیزی یاد نگرفته)")
@@ -170,7 +184,7 @@ def run(csv_path: str = os.path.join("data", "integrated_data.csv")):
     data_results = {}
     print(f"\n    {'روش':22s} {'شباهت(اصلی↔permute)':>20s}   حکم")
     for m in METHODS:
-        sim = mean_similarity(orig[m], perm_attr[m])
+        sim = mean_similarity(orig[m], perm_attr[m], obs)
         data_results[m] = sim
         print(f"    {m:22s} {sim:>18.3f}     {verdict(sim)}")
     print("    (شباهت پایین = روش به برچسب/مدل حساس است → معتبر)")
@@ -180,6 +194,7 @@ def run(csv_path: str = os.path.join("data", "integrated_data.csv")):
         "auc_randomized": float(auc_rand),
         "auc_randomized_std": float(auc_rand_std),
         "auc_randomized_seeds": [float(a) for a in auc_rands],
+        "auc_randomized_mean_abs_dev_from_0.5": auc_absdev,
         "auc_permuted_label": float(auc_perm),
         "full_randomization_similarity": full_results,
         "full_randomization_similarity_std": full_results_std,

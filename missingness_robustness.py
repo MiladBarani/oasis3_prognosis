@@ -49,9 +49,19 @@ CONFIGS = {
     # کنترلِ نشتیِ طراحی: seqlen با برچسب همبسته است (مثبت‌ها فقط ویزیت‌های
     # قبل از دمانس را دارند). این config هم missrate و هم seqlen را حذف می‌کند
     # تا ببینیم مدل به آرتیفکتِ طولِ توالی تکیه دارد یا نه.
-    "no_leak":     lambda c: (not c.endswith("__missrate")) and c != "__seqlen",
-    "values_only": lambda c: c.endswith("__last") or c.endswith("__mean"),
+    # [v2] علاوه بر seqlen، ستون‌هایی که طول پنجرهٔ ورودی را رمزگذاری می‌کنند هم حذف
+    # می‌شوند: Age__slope (در نسخهٔ قبل دقیقاً = طول پنجره) و Age__last (= سن ابتدا + طول پنجره).
+    "no_leak":     lambda c: ((not c.endswith("__missrate")) and c != "__seqlen"
+                              and c not in WINDOW_LENGTH_COLS),
+    "values_only": lambda c: ((c.endswith("__last") or c.endswith("__mean"))
+                              and c not in WINDOW_LENGTH_COLS),
+    # [v2] حذف کامل اطلاعات گمشدگی: همان values_only ولی NaNها با میانهٔ train پر می‌شوند،
+    # چون LightGBM از خودِ الگوی NaN («هرگز مشاهده نشده») هم یاد می‌گیرد.
+    "no_missing_info": lambda c: ((c.endswith("__last") or c.endswith("__mean"))
+                                  and c not in WINDOW_LENGTH_COLS),
 }
+WINDOW_LENGTH_COLS = {"Age__slope", "Age__last"}
+IMPUTE_CONFIGS = {"no_missing_info"}
 
 
 def select(cols, keep):
@@ -78,9 +88,13 @@ def run(csv_path: str, K: int = 10):
         for name, keep in CONFIGS.items():
             use = select(cols, keep)
             ncols[name] = len(use)
+            A_tr, A_te = Xtr[use], Xte[use]
+            if name in IMPUTE_CONFIGS:
+                med = A_tr.median()                      # فقط از train
+                A_tr = A_tr.fillna(med); A_te = A_te.fillna(med)
             clf = make_lgbm(spw)
-            clf.fit(Xtr[use], tr.y)
-            m = binary_metrics(te.y, clf.predict_proba(Xte[use])[:, 1])
+            clf.fit(A_tr, tr.y)
+            m = binary_metrics(te.y, clf.predict_proba(A_te)[:, 1])
             per[name]["roc"].append(m["roc_auc"])
             per[name]["pr"].append(m["pr_auc"])
             line += f"{name}={m['roc_auc']:.3f}  "
@@ -90,8 +104,13 @@ def run(csv_path: str, K: int = 10):
         v = np.array(vals); mean = v.mean()
         sd = v.std(ddof=1) if len(v) > 1 else 0.0
         half = student_t.ppf(0.975, len(v) - 1) * sd / np.sqrt(len(v)) if len(v) > 1 else 0.0
+        # [v2] اصلاح Nadeau–Bengio برای splitهای تکراریِ هم‌پوشان (test/train = 0.3/0.7)
+        half_nb = (student_t.ppf(0.975, len(v) - 1) * sd * np.sqrt(1 / len(v) + 0.3 / 0.7)
+                   if len(v) > 1 else 0.0)
         return {"mean": float(mean), "std": float(sd),
-                "ci95": [float(mean - half), float(mean + half)]}
+                "ci95": [float(mean - half), float(mean + half)],
+                "ci95_nadeau_bengio": [float(mean - half_nb), float(mean + half_nb)],
+                "values": [float(x) for x in v]}
 
     summary = {name: {"n_features": ncols[name],
                       "roc_auc": agg(per[name]["roc"]),
@@ -117,7 +136,7 @@ def run(csv_path: str, K: int = 10):
     # افتِ ناشی از حذفِ seqlen (کنترلِ نشتیِ طراحی)
     drop_leak = (summary["no_missrate"]["roc_auc"]["mean"]
                  - summary["no_leak"]["roc_auc"]["mean"])
-    print(f"  افتِ اضافیِ AUC با حذفِ seqlen (روی no_missrate): {drop_leak:+.3f}")
+    print(f"  افتِ اضافیِ AUC با حذفِ seqlen و ستون‌های طول پنجره (روی no_missrate): {drop_leak:+.3f}")
     if drop_leak < 0.01:
         print("  → seqlen به‌تنهایی shortcut نیست: خیال راحت. ✅")
     elif drop_leak < 0.03:
@@ -126,11 +145,17 @@ def run(csv_path: str, K: int = 10):
         print("  → seqlen یک shortcutِ محسوس است: مدل تا حدی از آرتیفکتِ طراحی "
               "استفاده می‌کند (باید در Limitations صریح بحث شود).")
 
+    # [v2] افت با حذف کامل اطلاعات گمشدگی (missrate + seqlen + الگوی NaN)
+    drop_mi = summary["full"]["roc_auc"]["mean"] - summary["no_missing_info"]["roc_auc"]["mean"]
+    print(f"  افتِ AUC با حذفِ کاملِ اطلاعات گمشدگی (بدون NaN، بدون missrate/seqlen): {drop_mi:+.3f}")
+
     with open(os.path.join(RESULTS, "missingness_robustness.json"), "w",
               encoding="utf-8") as f:
         json.dump({"K": K, "summary": summary,
                    "roc_drop_full_minus_nomissrate": float(drop),
-                   "roc_drop_nomissrate_minus_noleak": float(drop_leak)}, f,
+                   "roc_drop_nomissrate_minus_noleak": float(drop_leak),
+                   "roc_drop_full_minus_no_missing_info": float(drop_mi),
+                   "window_length_cols_removed_in_no_leak": sorted(WINDOW_LENGTH_COLS)}, f,
                   indent=2, ensure_ascii=False)
 
     # ── نمودار ──
@@ -153,7 +178,7 @@ def run(csv_path: str, K: int = 10):
     ax.set_ylim(min(means) - 0.05, max(means) + 0.06)
     ax.set_title(f"Missingness robustness — LightGBM ({K} seeds)")
     ax.grid(axis="y", alpha=0.25); ax.set_axisbelow(True)
-    fig.tight_layout(); fig.savefig(f"{FIG}/ext_s7_missingness_robustness.png"); plt.close(fig)
+    fig.tight_layout(); fig.savefig(f"{FIG}/ext_s7_missingness_robustness.png", dpi=300)  # [v2] 300 dpi; plt.close(fig)
     print(f"\n  ✅ ذخیره شد: {RESULTS}/missingness_robustness.json , "
           f"{FIG}/ext_s7_missingness_robustness.png")
     return summary
@@ -161,5 +186,5 @@ def run(csv_path: str, K: int = 10):
 
 if __name__ == "__main__":
     csv = sys.argv[1] if len(sys.argv) > 1 else os.path.join("data", "integrated_data.csv")
-    K = int(sys.argv[2]) if len(sys.argv) > 2 else 10
+    K = int(sys.argv[2]) if len(sys.argv) > 2 else 20   # [v2] پیش‌فرض ۲۰ مطابق مقاله
     run(csv, K)

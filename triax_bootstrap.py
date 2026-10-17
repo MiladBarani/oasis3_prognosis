@@ -39,9 +39,9 @@ from scipy.stats import spearmanr, rankdata
 sys.stdout.reconfigure(encoding="utf-8")
 
 from grud_model import GRUDCell  # noqa: F401
-from xai_grud import load_assets, predict_prob, METHODS
+from xai_grud import load_assets, predict_prob, METHODS, observed_features, spearman_row
 from sanity_grud import randomized_like, all_methods
-from faithfulness_grud import remove_features, keep_only_features, TOPK_FRAC
+from faithfulness_grud import remove_features, keep_only_features, TOPK_FRAC, class_sign
 
 RESULTS_DIR = os.path.join(BASE_DIR, "results")
 XAI_DIR = os.path.join(RESULTS_DIR, "xai")
@@ -79,10 +79,10 @@ def order(d, descending):
 # مقادیرِ هر بیمار
 # ==================================================================
 
-def per_patient_spearman(a, b):
+def per_patient_spearman(a, b, obs=None):
     out = np.full(a.shape[0], np.nan)
     for i in range(a.shape[0]):
-        r, _ = spearmanr(a[i], b[i])
+        r = spearman_row(a[i], b[i], None if obs is None else obs[i])   # [v2]
         if not np.isnan(r):
             out[i] = r
     return out
@@ -93,15 +93,16 @@ def per_patient_S(model, X, F, attr_m, p_full, k):
     برابرِ مقدارِ faithfulness_grud.py است."""
     N = X.shape[0]
     order_ = np.argsort(-attr_m, axis=1)
+    sg = class_sign(p_full)          # [v2] احتمال کلاس پیش‌بینی‌شده
     p_base = predict_prob(model, keep_only_features(X, F, [[] for _ in range(N)]))
     drops = np.zeros((N, F)); rises = np.zeros((N, F))
     for j in range(1, F + 1):
         feats = [order_[i, :j] for i in range(N)]
-        drops[:, j - 1] = p_full - predict_prob(model, remove_features(X, F, feats))
-        rises[:, j - 1] = predict_prob(model, keep_only_features(X, F, feats)) - p_base
+        drops[:, j - 1] = sg * (p_full - predict_prob(model, remove_features(X, F, feats)))
+        rises[:, j - 1] = sg * (predict_prob(model, keep_only_features(X, F, feats)) - p_base)
     feats_k = [order_[i, :k] for i in range(N)]
-    compr = p_full - predict_prob(model, remove_features(X, F, feats_k))
-    suff = p_full - predict_prob(model, keep_only_features(X, F, feats_k))
+    compr = sg * (p_full - predict_prob(model, remove_features(X, F, feats_k)))
+    suff = sg * (p_full - predict_prob(model, keep_only_features(X, F, feats_k)))
     return drops.mean(1) + rises.mean(1) + compr - suff
 
 
@@ -129,6 +130,7 @@ def run():
     print("\n  [1/3] توضیح‌های مدلِ اصلی...")
     orig = all_methods(model, X, F)
     p_full = predict_prob(model, X)
+    obs = observed_features(X, F)
 
     # ── Axis 2: per-patient sim روی ۵ مدلِ تصادفی ──
     print("  [2/3] Axis 2 — مدل‌های تصادفی (۵ seed)...")
@@ -137,7 +139,7 @@ def run():
         rand = randomized_like(model, T, F, seed=s)
         rand_attr = all_methods(rand, X, F)
         for j, m in enumerate(METHODS):
-            sims[r, :, j] = per_patient_spearman(orig[m], rand_attr[m])
+            sims[r, :, j] = per_patient_spearman(orig[m], rand_attr[m], obs)
         print(f"        seed {s} ✓")
     # نقطه‌ای، دقیقاً مثلِ sanity_grud: میانگین روی seedها از (میانگین روی بیماران)
     sim_point = {m: float(np.mean([np.nanmean(sims[r, :, j]) for r in range(len(RAND_SEEDS))]))

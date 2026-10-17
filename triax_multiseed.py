@@ -46,7 +46,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 from oasis_prognosis_data import build_prognosis_dataset, patient_level_split
 from grud_model import fit_obs_standardizer, make_grud_inputs, train_one
-from xai_grud import METHODS, predict_prob, mc_dropout
+from xai_grud import METHODS, predict_prob, mc_dropout, observed_features
 from sanity_grud import randomized_like, all_methods, mean_similarity
 from faithfulness_grud import (deletion_aopc, insertion_aopc, comprehensiveness,
                                sufficiency, TOPK_FRAC)
@@ -94,6 +94,7 @@ def one_seed(ds, seed):
     print("    توضیح‌های مدلِ اصلی...")
     orig = all_methods(model, Xte, F)
     p_full = predict_prob(model, Xte)
+    obs = observed_features(Xte, F)      # [v2]
 
     print("    Axis 2 (۵ مدلِ تصادفی)...")
     acc = {m: [] for m in METHODS}
@@ -101,7 +102,7 @@ def one_seed(ds, seed):
         rand = randomized_like(model, T, F, seed=s)
         rand_attr = all_methods(rand, Xte, F)
         for m in METHODS:
-            acc[m].append(mean_similarity(orig[m], rand_attr[m]))
+            acc[m].append(mean_similarity(orig[m], rand_attr[m], obs))
     sim = {m: float(np.mean(acc[m])) for m in METHODS}
 
     print("    Axis 3 (faithfulness)...")
@@ -164,7 +165,9 @@ def run(csv_path, K):
 
     ds = build_prognosis_dataset(csv_path, verbose=False)
     ms = load_json(os.path.join(RESULTS_DIR, "multiseed_summary.json"))
-    ms_auc = {BASE_SEED + i: r["roc_auc"] for i, r in enumerate(ms["per_seed"])} if ms else {}
+    # [v2] تطبیق بر اساس شمارهٔ seed (نه موقعیت در لیست)
+    ms_auc = ({r.get("seed", BASE_SEED + i): r["roc_auc"] for i, r in enumerate(ms["per_seed"])}
+              if ms else {})
 
     for s in seeds:
         if s in done:
@@ -174,7 +177,8 @@ def run(csv_path, K):
         r["roc_auc_mc_in_multiseed_summary"] = ms_auc.get(s)
         state["per_seed"].append(r)
         state["per_seed"].sort(key=lambda x: x["seed"])
-        state["aggregate"] = aggregate(state["per_seed"])
+        # [v2] فقط seedهای درخواست‌شده در این اجرا تجمیع می‌شوند
+        state["aggregate"] = aggregate([x for x in state["per_seed"] if x["seed"] in seeds])
         json.dump(state, open(OUT_PATH, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
         ref = ms_auc.get(s)
         ref_s = f"{ref:.3f}" if ref is not None else "—"
@@ -219,5 +223,5 @@ def run(csv_path, K):
 
 if __name__ == "__main__":
     csv = sys.argv[1] if len(sys.argv) > 1 else os.path.join("data", "integrated_data.csv")
-    K = int(sys.argv[2]) if len(sys.argv) > 2 else 5
+    K = int(sys.argv[2]) if len(sys.argv) > 2 else 20   # [v2] پیش‌فرض ۲۰ مطابق مقاله
     run(csv, K)

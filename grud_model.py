@@ -11,6 +11,7 @@ grud_model.py — File 3/N
   هیچ‌کدام در BiLSTM استاندارد وجود ندارد.
 
 مکانیک هر گام (به‌صورت خلاصه):
+  [v2] پارامترهای decay با مقادیر کوچک مثبت مقداردهی می‌شوند (نسخهٔ قبل صفر بود و آموزش نمی‌دید).
   γ_x = exp(-relu(w_dx·δ + b_dx))         decay ورودی (per-feature)
   γ_h = exp(-relu(δ·W_dh + b_dh))         decay حالت پنهان
   x_last = m·x + (1-m)·x_last_prev        آخرین مقدار مشاهده‌شده
@@ -51,8 +52,14 @@ DAYS_PER_YEAR = 365.25
 
 
 def set_seeds(seed: int = RANDOM_STATE):
-    np.random.seed(seed)
-    tf.random.set_seed(seed)
+    # [v2] در Keras 3، initializerها و Dropout بذر خود را از ماژول random پایتون می‌گیرند؛
+    # np.random.seed + tf.random.set_seed آن را کنترل نمی‌کرد → اجراها تکرارپذیر نبودند.
+    # keras.utils.set_random_seed هر سه (random، numpy، tf/keras) را تنظیم می‌کند.
+    keras.utils.set_random_seed(seed)
+    try:
+        tf.config.experimental.enable_op_determinism()
+    except Exception:
+        pass
 
 
 # ==================================================================
@@ -112,9 +119,13 @@ class GRUDCell(layers.Layer):
         self.br = self.add_weight((U,), "zeros", name="br")
         self.bh = self.add_weight((U,), "zeros", name="bh")
         # پارامترهای decay
-        self.w_dx = self.add_weight((F,), "zeros", name="w_dx")
+        # [v2] مقداردهی اولیهٔ صفر داخل relu باعث می‌شد ورودی relu همیشه دقیقاً 0 باشد،
+        # گرادیان صفر شود و این پارامترها هرگز آموزش نبینند (γ≡1 → مدل = GRU ساده و δ بی‌اثر).
+        # وزن‌ها با مقادیر کوچک مثبت مقداردهی می‌شوند تا برای δ>0 پیش‌فعال‌سازی مثبت و گرادیان غیرصفر باشد.
+        dec_init = keras.initializers.RandomUniform(0.01, 0.1)
+        self.w_dx = self.add_weight((F,), dec_init, name="w_dx")
         self.b_dx = self.add_weight((F,), "zeros", name="b_dx")
-        self.W_dh = self.add_weight((F, U), "zeros", name="W_dh")
+        self.W_dh = self.add_weight((F, U), dec_init, name="W_dh")
         self.b_dh = self.add_weight((U,), "zeros", name="b_dh")
         self.built = True
 
@@ -172,13 +183,21 @@ def class_weights(y: np.ndarray) -> Dict[int, float]:
 
 
 def train_one(Xtr, ytr, T, F, units=32, dropout=0.3,
-              max_epochs=120, seed=RANDOM_STATE) -> keras.Model:
-    """آموزش با early stopping روی یک inner-val کوچک."""
+              max_epochs=120, seed=RANDOM_STATE, fixed_epochs=None) -> keras.Model:
+    """آموزش با early stopping روی یک inner-val کوچک.
+
+    [v2] fixed_epochs: اگر داده شود، بدون early stopping و روی کل داده آموزش می‌بیند
+    (برای تست label-permutation که باید تا حفظ‌کردن برچسب‌های تصادفی آموزش ببیند).
+    """
     set_seeds(seed)
+    model = build_model(T, F, units, dropout)
+    if fixed_epochs is not None:
+        model.fit(Xtr, ytr, epochs=int(fixed_epochs), batch_size=32,
+                  class_weight=class_weights(ytr), verbose=0)
+        return model
     from sklearn.model_selection import train_test_split
     itr, iva = train_test_split(np.arange(len(ytr)), test_size=0.15,
                                 stratify=ytr, random_state=seed)
-    model = build_model(T, F, units, dropout)
     es = keras.callbacks.EarlyStopping(monitor="val_prauc", mode="max",
                                        patience=15, restore_best_weights=True)
     model.fit(Xtr[itr], ytr[itr],
@@ -213,8 +232,12 @@ def run(csv_path: str, units: int = 32, dropout: float = 0.3, n_folds: int = 5):
     skf = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=RANDOM_STATE)
     fold_metrics = []
     for k, (tri, vai) in enumerate(skf.split(Xtr, ytr), 1):
-        model = train_one(Xtr[tri], ytr[tri], T, F, units, dropout, seed=RANDOM_STATE + k)
-        prob = model.predict(Xtr[vai], verbose=0).ravel()
+        # [v2] پیش‌پردازش واقعاً fold-internal: standardizer فقط روی بخش train همین fold
+        f_mean, f_std = fit_obs_standardizer(tr.values[tri], tr.mask[tri])
+        Xf_tr = make_grud_inputs(tr.values[tri], tr.mask[tri], tr.delta[tri], f_mean, f_std)
+        Xf_va = make_grud_inputs(tr.values[vai], tr.mask[vai], tr.delta[vai], f_mean, f_std)
+        model = train_one(Xf_tr, ytr[tri], T, F, units, dropout, seed=RANDOM_STATE + k)
+        prob = model.predict(Xf_va, verbose=0).ravel()
         m = binary_metrics(ytr[vai], prob)
         fold_metrics.append(m)
         print(f"    fold {k}: ROC-AUC={m['roc_auc']:.3f}  PR-AUC={m['pr_auc']:.3f}  "

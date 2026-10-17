@@ -91,9 +91,13 @@ def s1_consort(csv):
 
 # ── S2: missingness per feature ───────────────────────────────
 def s2_missingness(csv):
-    from oasis_prognosis_data import FEATURE_COLS
-    df = pd.read_csv(csv)
-    miss = (df[FEATURE_COLS].isna().mean() * 100).sort_values()
+    # [v2] گمشدگی روی همان ورودی‌های مدل (پنجره‌های ورودی کوهورت نهایی، بعد از پاک‌سازی
+    # sentinelها) — قبلاً روی CSV خامِ همهٔ ۱۳۷۷ نفر و همهٔ ویزیت‌ها حساب می‌شد.
+    from oasis_prognosis_data import build_prognosis_dataset
+    ds = build_prognosis_dataset(csv, verbose=False)
+    valid = ds.mask.sum(axis=2) > 0                              # گام‌های غیر-padding
+    obs_rate = ds.mask[valid].mean(axis=0)                       # (F,)
+    miss = pd.Series((1 - obs_rate) * 100, index=ds.feature_names).sort_values()
     fig, ax = plt.subplots(figsize=(7, 6.5))
     colors = ["#c0392b" if v > 80 else "#e08e0b" if v > 40 else "#2e8b57" for v in miss]
     ax.barh(miss.index, miss.values, color=colors)
@@ -112,16 +116,19 @@ def s3_swimmer(csv, n_each=14):
                                       DEMENTIA_LABEL, MIN_INPUT_VISITS)
     from matplotlib.lines import Line2D
 
+    from oasis_prognosis_data import _label_and_window
     df = load_raw(csv)
+    # [v2] فقط بیماران واجد شرایطِ کوهورت تحلیلی (همان قواعد برچسب)، و زمان از اولین ویزیت
+    df[TIME_COL] = df[TIME_COL] - df.groupby(ID_COL)[TIME_COL].transform("min")
     prog, stable = [], []
     for pid, pdf in df.groupby(ID_COL):
         pdf = pdf.reset_index(drop=True)
-        if len(pdf) < 3:
+        if len(pdf) < MIN_INPUT_VISITS:
             continue
-        labels = pdf[LABEL_COL].values
-        if np.isnan(labels[0]) or labels[0] >= DEMENTIA_LABEL:
+        res = _label_and_window(pdf)
+        if res is None:
             continue
-        (prog if (labels >= DEMENTIA_LABEL).any() else stable).append(pid)
+        (prog if res[0] == 1 else stable).append(pid)
 
     rng = np.random.default_rng(1)
     prog_sel = list(rng.choice(prog, min(n_each, len(prog)), replace=False))
@@ -207,7 +214,8 @@ def _grud():
     model = keras.saving.load_model(f"{ART}/grud_model.keras")
     d = np.load(f"{ART}/grud_test_data.npz", allow_pickle=True)
     X, y = d["X_test"].astype("float32"), d["y_test"].astype(int)
-    prob = mc_dropout(model, X, n=50)["mean"]
+    # [v2] احتمال‌های قطعی (همان جدول ۲)؛ قبلاً MC-dropout ِ غیرقابل‌تکرار
+    prob = model.predict(X, verbose=0).ravel()
     return model, X, y, prob
 
 

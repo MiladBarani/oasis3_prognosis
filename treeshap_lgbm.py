@@ -65,12 +65,20 @@ def run(csv_path: str):
     mean_abs = np.abs(sv).mean(axis=0)        # (89,)
 
     # ── نگاشت ۸۹ ستون → ۲۲ ویژگیِ پایه ──
+    # [v2] توجه: اهمیت هر ویژگی = «مجموعِ» mean|SHAP| روی چهار ستون (last/mean/slope/missrate)،
+    # در واحد log-odds — نه «mean |SHAP|» ِ یک ستون. نسخهٔ بدون missrate هم ساخته می‌شود چون
+    # انتساب‌های GRU-D فقط روی کانال‌های مقدار است (مقایسهٔ هم‌سنگ‌تر).
     base_imp = defaultdict(float)
+    base_imp_values = defaultdict(float)
     for c, v in zip(cols, mean_abs):
         base_imp[base_feature_of(c)] += float(v)
+        if not c.endswith("__missrate"):
+            base_imp_values[base_feature_of(c)] += float(v)
 
     feat_names = ds.feature_names
     lgbm_vec = np.array([base_imp.get(f, 0.0) for f in feat_names])  # (22,)
+    lgbm_vec_values = np.array([base_imp_values.get(f, 0.0) for f in feat_names])
+    per_column = {c: float(v) for c, v in zip(cols, mean_abs)}
 
     # جدول مرتب‌شده
     imp_df = pd.DataFrame({"feature": feat_names, "treeshap_importance": lgbm_vec}
@@ -101,8 +109,10 @@ def run(csv_path: str):
         print("\n  توافقِ بین‌مدلی (Spearman): TreeSHAP(LightGBM) ↔ هر روشِ GRU-D")
         for m in methods:
             r, p = spearmanr(lgbm_vec, grud_imp[m][idx])
-            cross[m] = {"rho": float(r), "p": float(p)}
-            print(f"    {m:22s}: ρ={r:+.3f}  (p={p:.3g})")
+            r2, p2 = spearmanr(lgbm_vec_values, grud_imp[m][idx])
+            cross[m] = {"rho": float(r), "p": float(p),
+                        "rho_without_missrate": float(r2), "p_without_missrate": float(p2)}
+            print(f"    {m:22s}: ρ={r:+.3f}  (p={p:.3g})   بدون missrate: ρ={r2:+.3f} (p={p2:.3g})")
     else:
         print("\n  (per_patient_xai.json پیدا نشد — اول فایل ۵ را اجرا کنید "
               "تا مقایسهٔ بین‌مدلی انجام شود.)")
@@ -110,6 +120,9 @@ def run(csv_path: str):
     out = {
         "top_features": imp_df.head(10).to_dict(orient="records"),
         "treeshap_importance": {f: float(v) for f, v in zip(feat_names, lgbm_vec)},
+        "treeshap_importance_without_missrate": {f: float(v) for f, v in zip(feat_names, lgbm_vec_values)},
+        "treeshap_per_column_mean_abs": per_column,
+        "units": "sum over last/mean/slope/missrate of per-column mean|SHAP| (log-odds)",
         "cross_model_agreement_with_grud": cross,
     }
     with open(os.path.join(XAI_DIR, "treeshap_lgbm.json"), "w", encoding="utf-8") as f:

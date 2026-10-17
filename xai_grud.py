@@ -60,6 +60,31 @@ def load_assets():
     return model, X, y, pid, feats, F
 
 
+# [v2] برای هر بیماری که یک ویژگی را هرگز مشاهده نکرده، x فقط به‌صورت m·x وارد GRU-D
+# می‌شود؛ پس انتساب آن ویژگی در همهٔ روش‌ها و همهٔ مدل‌ها (حتی تصادفی) دقیقاً صفر است.
+# این صفرهای ساختاری در Spearman رتبه‌های مساویِ مشترک می‌سازند و توافق/شباهت را
+# به‌طور مصنوعی بالا می‌برند. با OBSERVED_ONLY=True همبستگی‌ها فقط روی ویژگی‌های
+# مشاهده‌شدهٔ هر بیمار محاسبه می‌شوند. (مقدار «همهٔ ویژگی‌ها» هم برای مقایسه ذخیره می‌شود.)
+OBSERVED_ONLY = os.environ.get("OASIS_OBSERVED_ONLY", "1") != "0"
+MIN_OBS_FEATURES = 3
+
+
+def observed_features(X, F) -> np.ndarray:
+    """(N,F) بولی: آیا ویژگی f حداقل یک‌بار برای بیمار i مشاهده شده است؟"""
+    return X[:, :, F:2 * F].sum(axis=1) > 0
+
+
+def spearman_row(a, b, obs_row=None, observed_only=None) -> float:
+    """Spearman بین دو بردار انتساب یک بیمار؛ در صورت نیاز فقط روی ویژگی‌های مشاهده‌شده."""
+    use_obs = OBSERVED_ONLY if observed_only is None else observed_only
+    if use_obs and obs_row is not None:
+        a = np.asarray(a)[obs_row]; b = np.asarray(b)[obs_row]
+        if a.size < MIN_OBS_FEATURES:
+            return float("nan")
+    r, _ = spearmanr(a, b)
+    return float(r)
+
+
 def predict_prob(model, X) -> np.ndarray:
     return model(X, training=False).numpy().ravel()
 
@@ -86,7 +111,9 @@ def smoothgrad(model, X, F, n=25, sigma=0.1, seed=0):
     acc = np.zeros((X.shape[0], F))
     for _ in range(n):
         noise = np.zeros_like(X)
-        noise[:, :, :F] = rng.normal(0, sigma, X[:, :, :F].shape)
+        # [v2] نویز فقط روی سلول‌های مشاهده‌شده (mask=1). قبلاً به گام‌های padding هم
+        # اضافه می‌شد؛ آن گام‌ها دیگر تمام‌صفر نبودند و لایهٔ Masking آن‌ها را پردازش می‌کرد.
+        noise[:, :, :F] = rng.normal(0, sigma, X[:, :, :F].shape) * X[:, :, F:2 * F]
         acc += np.abs(_grad(model, X + noise)[:, :, :F]).sum(axis=1)
     return acc / n
 
@@ -130,7 +157,8 @@ def compute_all_methods(model, X, F) -> Dict[str, np.ndarray]:
 # توافق بین روش‌ها
 # ==================================================================
 
-def pairwise_agreement(attr: Dict[str, np.ndarray]) -> np.ndarray:
+def pairwise_agreement(attr: Dict[str, np.ndarray], obs=None,
+                       observed_only=None) -> np.ndarray:
     """میانگین Spearman جفتیِ روش‌ها برای هر بیمار → (N,)."""
     N = next(iter(attr.values())).shape[0]
     pairs = list(combinations(METHODS, 2))
@@ -138,14 +166,15 @@ def pairwise_agreement(attr: Dict[str, np.ndarray]) -> np.ndarray:
     for i in range(N):
         rhos = []
         for a, b in pairs:
-            r, _ = spearmanr(attr[a][i], attr[b][i])
+            r = spearman_row(attr[a][i], attr[b][i],
+                             None if obs is None else obs[i], observed_only)
             if not np.isnan(r):
                 rhos.append(r)
         per_patient[i] = np.mean(rhos) if rhos else np.nan
     return per_patient
 
 
-def agreement_matrix(attr: Dict[str, np.ndarray]) -> np.ndarray:
+def agreement_matrix(attr: Dict[str, np.ndarray], obs=None) -> np.ndarray:
     """ماتریس میانگین توافق (روی بیماران) بین هر جفت روش → (5,5)."""
     M = len(METHODS)
     mat = np.eye(M)
@@ -153,14 +182,15 @@ def agreement_matrix(attr: Dict[str, np.ndarray]) -> np.ndarray:
         for bi, b in enumerate(METHODS):
             if bi <= ai:
                 continue
-            rhos = [spearmanr(attr[a][i], attr[b][i])[0]
+            rhos = [spearman_row(attr[a][i], attr[b][i],
+                                 None if obs is None else obs[i])
                     for i in range(attr[a].shape[0])]
             rhos = [r for r in rhos if not np.isnan(r)]
             mat[ai, bi] = mat[bi, ai] = np.mean(rhos) if rhos else np.nan
     return mat
 
 
-def bootstrap_mean_ci(x: np.ndarray, n_boot=2000, seed=42):
+def bootstrap_mean_ci(x: np.ndarray, n_boot=1000, seed=42):   # [v2] 1000 مطابق بخش ۴.۶ مقاله
     x = x[~np.isnan(x)]
     rng = np.random.default_rng(seed)
     means = [rng.choice(x, len(x), replace=True).mean() for _ in range(n_boot)]
@@ -172,7 +202,8 @@ def bootstrap_mean_ci(x: np.ndarray, n_boot=2000, seed=42):
 # ==================================================================
 
 def mc_dropout(model, X, n=50, seed=0) -> Dict[str, np.ndarray]:
-    tf.random.set_seed(seed)
+    # [v2] tf.random.set_seed لایهٔ Dropout در Keras 3 را کنترل نمی‌کرد → هر اجرا متفاوت بود.
+    keras.utils.set_random_seed(seed)
     samples = np.stack([model(X, training=True).numpy().ravel() for _ in range(n)], axis=0)
     mean = samples.mean(axis=0)
     std = samples.std(axis=0)
@@ -193,11 +224,17 @@ def run():
     attr = compute_all_methods(model, X, F)
 
     print("\n  توافق بین روش‌ها (Spearman)...")
-    agr = pairwise_agreement(attr)
+    obs = observed_features(X, F)
+    print(f"    ویژگی‌های هرگز‌مشاهده‌نشده برای هر بیمار: میانگین {(~obs).sum(1).mean():.2f} از {F}"
+          f"  (OBSERVED_ONLY={OBSERVED_ONLY})")
+    agr = pairwise_agreement(attr, obs)
     a_mean, a_lo, a_hi = bootstrap_mean_ci(agr)
     print(f"    میانگین توافق جفتی روی کل test: {a_mean:.3f} (95% CI: {a_lo:.3f}–{a_hi:.3f})")
+    agr_all = pairwise_agreement(attr, obs, observed_only=False)
+    a_all = float(np.nanmean(agr_all))
+    print(f"    (برای مقایسه — روی همهٔ ۲۲ ویژگی، روش مقاله: {a_all:.3f})")
 
-    mat = agreement_matrix(attr)
+    mat = agreement_matrix(attr, obs)
     import pandas as pd
     pd.DataFrame(mat, index=METHODS, columns=METHODS).round(3).to_csv(
         os.path.join(XAI_DIR, "agreement_matrix.csv"))
@@ -244,6 +281,9 @@ def run():
     hyp = {
         "mean_pairwise_agreement": a_mean,
         "agreement_ci": [a_lo, a_hi],
+        "observed_only": bool(OBSERVED_ONLY),
+        "mean_pairwise_agreement_all_features": a_all,
+        "mean_never_observed_features_per_patient": float((~obs).sum(1).mean()),
         "agreement_vs_uncertainty_std": {"rho": float(r_unc), "p": float(p_unc)},
         "agreement_vs_entropy": {"rho": float(r_ent), "p": float(p_ent)},
         "agreement_vs_correctness": {"r": float(r_cor), "p": float(p_cor)},

@@ -59,7 +59,10 @@ def build_tabular_features(ds: PrognosisDataset
     برای هر بیمار و هر ویژگی f، چهار آماره از ویزیت‌های *مشاهده‌شده* می‌سازد:
       last_f   : آخرین مقدار مشاهده‌شده      (NaN اگر هرگز مشاهده نشده)
       mean_f   : میانگین مقادیر مشاهده‌شده    (NaN اگر هرگز)
-      slope_f  : آخرین − اولین مشاهده‌شده     (0 اگر فقط یک مشاهده، NaN اگر هیچ)
+      slope_f  : [v2] (آخرین − اولین مشاهده‌شده) / (فاصلهٔ زمانی به سال) — نرخ تغییر سالانه
+                 (0 اگر فقط یک مشاهده، NaN اگر هیچ). نسخهٔ قبل بر زمان تقسیم نمی‌کرد،
+                 پس slope با طول پنجره مخلوط می‌شد؛ مثلاً Age__slope دقیقاً برابر طول
+                 پنجرهٔ ورودی بود (یک میان‌بُر وابسته به طراحی برچسب).
       miss_f   : نرخ گمشدگی روی ویزیت‌های معتبر (0..1) — این هرگز NaN نیست
     به‌علاوهٔ seqlen به‌عنوان یک ویژگیِ بیمار.
 
@@ -84,13 +87,18 @@ def build_tabular_features(ds: PrognosisDataset
             vals = ds.values[i, valid_t, f]
             m = ds.mask[i, valid_t, f].astype(bool)
             obs = vals[m]
+            t_obs = ds.t_years[i, valid_t][m] if ds.t_years is not None else None
             if obs.size == 0:
                 last_v = np.nan; mean_v = np.nan; slope_v = np.nan
             elif obs.size == 1:
                 last_v = obs[-1]; mean_v = obs[0]; slope_v = 0.0
             else:
                 last_v = obs[-1]; mean_v = float(np.mean(obs))
-                slope_v = float(obs[-1] - obs[0])
+                if t_obs is not None:
+                    dt = float(t_obs[-1] - t_obs[0])
+                    slope_v = float(obs[-1] - obs[0]) / dt if dt > 1e-6 else 0.0
+                else:
+                    slope_v = float(obs[-1] - obs[0])
             miss_v = 1.0 - (obs.size / max(sl, 1))
             row += [last_v, mean_v, slope_v, miss_v]
         row.append(float(sl))
@@ -152,6 +160,7 @@ def make_lgbm(scale_pos_weight: float):
         max_depth=-1,
         min_child_samples=20,
         subsample=0.8,
+        subsample_freq=1,      # [v2] بدون این، subsample=0.8 در LightGBM هیچ اثری نداشت
         colsample_bytree=0.8,
         reg_lambda=1.0,
         scale_pos_weight=scale_pos_weight,   # جبران عدم‌توازن

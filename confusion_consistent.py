@@ -70,6 +70,51 @@ def full_metrics(y, prob):
             "confusion": cm_stats(y, prob, THRESHOLD)}
 
 
+def paired_comparison(y, probs, n_boot=2000, seed=42):
+    """[v2] bootstrap جفتی (همان بیماران) برای اختلاف ROC-AUC بین مدل‌ها.
+    هم‌پوشانیِ CIهای حاشیه‌ای آزمونِ اختلاف نیست."""
+    from sklearn.metrics import roc_auc_score
+    rng = np.random.default_rng(seed)
+    out = {}
+    pairs = [("LightGBM", "GRU-D"), ("LightGBM", "Transformer"), ("GRU-D", "Transformer")]
+    n = len(y)
+    for a, b in pairs:
+        diffs = []
+        for _ in range(n_boot):
+            idx = rng.integers(0, n, n)
+            if len(np.unique(y[idx])) < 2:
+                continue
+            diffs.append(roc_auc_score(y[idx], probs[a][idx]) - roc_auc_score(y[idx], probs[b][idx]))
+        diffs = np.array(diffs)
+        point = roc_auc_score(y, probs[a]) - roc_auc_score(y, probs[b])
+        out[f"{a}_minus_{b}"] = {"auc_diff": float(point),
+                                 "ci95": [float(np.percentile(diffs, 2.5)),
+                                          float(np.percentile(diffs, 97.5))],
+                                 "p_two_sided": float(min(1.0, 2 * min((diffs <= 0).mean(),
+                                                                       (diffs >= 0).mean())))}
+    return out
+
+
+def matched_sensitivity(y, probs, ref="GRU-D"):
+    """[v2] مقایسهٔ نقطهٔ کار در حساسیتِ برابر: آستانهٔ هر مدل طوری انتخاب می‌شود که
+    حداقل همان تعداد TP مدلِ مرجع (در آستانهٔ ۰.۵) را بدهد؛ سپس FPها مقایسه می‌شوند.
+    (آستانهٔ ۰.۵ برای مدل‌هایی با وزن‌دهی کلاسِ متفاوت قابل‌مقایسه نیست.)"""
+    tp_ref = int(((probs[ref] >= THRESHOLD) & (y == 1)).sum())
+    out = {"reference_model": ref, "reference_tp_at_0.5": tp_ref, "per_model": {}}
+    for name, p in probs.items():
+        best = None
+        for t in np.unique(p)[::-1]:
+            pred = p >= t
+            tp = int((pred & (y == 1)).sum())
+            if tp >= tp_ref:
+                best = {"threshold": float(t), "tp": tp,
+                        "fp": int((pred & (y == 0)).sum()),
+                        "fn": int((~pred & (y == 1)).sum())}
+                break
+        out["per_model"][name] = best
+    return out
+
+
 def run(csv_path: str):
     os.makedirs(ART, exist_ok=True)
     os.makedirs(FIG, exist_ok=True)
@@ -99,19 +144,16 @@ def run(csv_path: str):
     clf = make_lgbm(spw); clf.fit(Xtr_t, tr.y)
     probs["LightGBM"] = clf.predict_proba(Xte_t)[:, 1]
 
-    # ── Transformer: یک اجرا، همه‌چیز از همین اجرا ──
-    print("  Transformer: آموزش (یک‌بار)...")
+    # ── Transformer: [v2] مدلِ ذخیره‌شده توسط transformer_ablation.py (بدون آموزش مجدد) ──
+    tpath = os.path.join(ART, "transformer_model.keras")
+    if not os.path.exists(tpath):
+        sys.exit("  ❌ ابتدا transformer_ablation.py را اجرا کنید (مدل Transformer ذخیره نشده).")
+    print("  Transformer: بارگذاریِ مدلِ ذخیره‌شده...")
+    tf_model = keras.saving.load_model(tpath)
     imp = LeakFreeImputerScaler().fit(tr.values, tr.mask)
-    Xtr_f = imp.transform(tr.values, tr.mask)
     Xte_f = imp.transform(te.values, te.mask)
-    Mtr = (tr.mask.sum(axis=2) > 0).astype(np.float32)
     Mte = (te.mask.sum(axis=2) > 0).astype(np.float32)
-    tf_model = tfm.train_one(Xtr_f, Mtr, tr.y, T, F, seed=RANDOM_STATE)
     probs["Transformer"] = tf_model.predict([Xte_f, Mte], verbose=0).ravel()
-    try:
-        tf_model.save(os.path.join(ART, "transformer_model.keras"))
-    except Exception as e:  # ذخیرهٔ مدل اختیاری است؛ احتمال‌ها ذخیره می‌شوند
-        print(f"    ⚠ ذخیرهٔ مدل Transformer ناموفق: {e}")
 
     np.savez(os.path.join(ART, "test_probs.npz"), y_test=y_te,
              pid_test=te.pid.astype(str), **{k.replace("-", "_"): v for k, v in probs.items()})
@@ -146,8 +188,10 @@ def run(csv_path: str):
     out = {"meta": {"threshold": THRESHOLD, "n_test": int(len(y_te)),
                     "n_positive": n_pos, "n_negative": n_neg,
                     "grud_source": "saved model results/artifacts/grud_model.keras (deterministic predict)",
-                    "transformer_source": "single fresh training run; all metrics from this run"},
-           "per_model": results}
+                    "transformer_source": "saved model results/artifacts/transformer_model.keras"},
+           "per_model": results,
+           "paired_comparison": paired_comparison(y_te, probs),
+           "matched_sensitivity": matched_sensitivity(y_te, probs)}
     with open(os.path.join(RESULTS, "confusion_consistent.json"), "w", encoding="utf-8") as f:
         json.dump(out, f, indent=2, ensure_ascii=False)
 

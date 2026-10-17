@@ -51,18 +51,17 @@ def _load(path):
 
 # ── Fig 1: model comparison ───────────────────────────────────
 def fig1_models():
-    lg, gr, tf = _load(f"{RES}/lgbm_cv_results.json"), _load(f"{RES}/multiseed_summary.json"), _load(f"{RES}/transformer_results.json")
+    # [v2] هر سه مدل روی «همان» test مشترک با CIِ bootstrap هم‌نوع (قبلاً GRU-D با CIِ
+    # میانگینِ ۲۰ seed و Transformer از یک JSON کهنه رسم می‌شد).
+    lg, gr, tf = _load(f"{RES}/lgbm_cv_results.json"), _load(f"{RES}/grud_results.json"), _load(f"{RES}/transformer_results.json")
     if not (lg and gr and tf):
         print("  [fig1] رد شد (فایل ناقص)"); return
-    g = gr["aggregate"]
     models = ["LightGBM", "GRU-D", "Transformer"]
-    roc = [lg["test"]["roc_auc"], g["roc_auc"]["mean"], tf["test"]["roc_auc"]]
-    roc_err = [
-        [lg["test"]["roc_auc"] - lg["test_ci"]["roc_auc"][0], lg["test_ci"]["roc_auc"][1] - lg["test"]["roc_auc"]],
-        [g["roc_auc"]["mean"] - g["roc_auc"]["ci95"][0], g["roc_auc"]["ci95"][1] - g["roc_auc"]["mean"]],
-        [tf["test"]["roc_auc"] - tf["test_ci"]["roc_auc"][0], tf["test_ci"]["roc_auc"][1] - tf["test"]["roc_auc"]],
-    ]
-    pr = [lg["test"]["pr_auc"], g["pr_auc"]["mean"], tf["test"]["pr_auc"]]
+    src = [lg, gr, tf]
+    roc = [d["test"]["roc_auc"] for d in src]
+    roc_err = [[d["test"]["roc_auc"] - d["test_ci"]["roc_auc"][0],
+                d["test_ci"]["roc_auc"][1] - d["test"]["roc_auc"]] for d in src]
+    pr = [d["test"]["pr_auc"] for d in src]
     fig, ax = plt.subplots(figsize=(7, 4.5))
     x = np.arange(3); w = 0.38
     cols = [C["lgbm"], C["grud"], C["tfm"]]
@@ -74,8 +73,7 @@ def fig1_models():
         ax.text(i + w/2, p + 0.012, f"{p:.3f}", ha="center", fontsize=9)
     ax.set_xticks(x); ax.set_xticklabels(models)
     ax.set_ylim(0, 1.05); ax.set_ylabel("Score (test)")
-    K = gr.get("K", len(g["roc_auc"]["values"]))
-    ax.set_title(f"Model comparison — progression-to-dementia\n(GRU-D: mean±95%CI over {K} seeds)")
+    ax.set_title("Model comparison — shared test set\n(ROC-AUC with patient-level bootstrap 95% CI)")
     ax.legend(loc="lower left", frameon=False)
     fig.savefig(f"{FIG}/fig1_model_comparison.png"); plt.close(fig)
     print("  [fig1]  Comparison of models (ROC/PR-AUC)")
@@ -126,7 +124,9 @@ def fig8_calibration(y, prob, bins=10):
         xs.append(conf); ys.append(acc); ece += (m.sum() / len(y)) * abs(acc - conf)
     fig, ax = plt.subplots(figsize=(5.2, 5))
     ax.plot([0, 1], [0, 1], "--", color="gray", lw=1, label="perfect")
-    ax.plot(xs, ys, "o-", color=C["grud"], lw=2, label=f"GRU-D (ECE={ece:.3f})")
+    citl = float(prob.mean() - y.mean())   # [v2] calibration-in-the-large
+    ax.plot(xs, ys, "o-", color=C["grud"], lw=2,
+            label=f"GRU-D (ECE={ece:.3f}; mean pred−obs={citl:+.3f})")
     ax.set_xlabel("Predicted probability"); ax.set_ylabel("Observed frequency")
     ax.set_title("Calibration / reliability — GRU-D"); ax.legend(frameon=False)
     fig.savefig(f"{FIG}/fig8_calibration.png"); plt.close(fig)
@@ -260,7 +260,9 @@ def run():
         if yp is not None:
             y, p_det, p_mc = yp
             fig2_curves(y, p_det)
-            fig8_calibration(y, p_mc)
+            # [v2] کالیبراسیون روی همان احتمال‌های قطعی که جدول ۲، ROC و confusion از آن‌ها
+            # ساخته شده‌اند (قبلاً روی میانگین MC-dropout ِ غیرقابل‌تکرار بود).
+            fig8_calibration(y, p_det)
     except Exception as e:
         print(f"  [fig2/8] رد شد: {e}")
     print(f"\n  ✅ نمودارها در {FIG}/")

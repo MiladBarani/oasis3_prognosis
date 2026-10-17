@@ -1,5 +1,9 @@
 # Leakage-Free Dementia-Progression Prognosis and Multi-Dimensional XAI Validation on OASIS-3
 
+> **Version 2.0.** This release corrects several errors in v1 (GRU-D decay initialization, data cleaning,
+> structural-zero correction in the explanation audit, faithfulness target, Keras 3 seeding, …) and re-runs the full
+> pipeline. See [CHANGES_v2.md](CHANGES_v2.md) for the complete list. The v1 code remains available under the tag `v1.0`.
+
 A reproducible pipeline for predicting **progression to dementia** in longitudinal clinical data, paired with a rigorous, multi-axis framework for **validating** the explanations rather than merely computing them. Built on the OASIS-3 cohort.
 
 The project has two tightly linked goals:
@@ -11,11 +15,11 @@ The project has two tightly linked goals:
 
 ## Key findings
 
-- **A strong tabular model matches time-aware deep models.** On the held-out test set, gradient-boosted trees (LightGBM) reach ROC-AUC ≈ 0.95, on par with or ahead of GRU-D (≈ 0.91–0.92 over 20 seeds) and a Transformer (≈ 0.85), on this small, imbalanced cohort.
-- **Sanity and faithfulness rankings are (near-)reversed.** The attribution methods that pass Adebayo-style sanity checks most convincingly (saliency, SmoothGrad) are the *least* faithful, while the most faithful methods (Integrated Gradients, gradient×input) *fail* sanity. High cross-method agreement therefore does **not** certify trustworthiness.
-- **Occlusion faithfulness is circular.** The occlusion attribution equals the single-feature deletion effect used as ground truth, forcing its faithfulness correlation to 1 by construction; it is excluded from that metric.
-- **Missingness and sequence length are secondary.** A nested-feature ablation shows removing missingness-rate features costs only ≈ 0.013 ROC-AUC, and removing the (label-correlated) sequence-length feature has essentially no effect — the model relies on clinical signal, not design artifacts.
-- **Operating-point trade-off.** At a fixed 0.5 threshold, LightGBM is conservative (high specificity/precision) while GRU-D is more sensitive (fewer missed progressors), a clinically meaningful difference invisible to ranking metrics alone.
+- **A strong tabular model matches time-aware deep models.** On the held-out test set, LightGBM reaches ROC-AUC 0.943, GRU-D 0.919 (0.913 ± 0.023 over 20 seeds) and a Transformer 0.879. The LightGBM − GRU-D difference is not significant (paired bootstrap, +0.023, p = 0.14).
+- **Sanity and faithfulness rank the methods in opposite directions.** Saliency and SmoothGrad pass the Adebayo-style sanity check (similarity ≈ 0) but are the least faithful; occlusion and Integrated Gradients are the most faithful but only weakly model-dependent. The two rankings correlate at ρ = −0.60, negative in 100% of bootstrap resamples and in 20 of 20 retrained models. High cross-method agreement therefore does **not** certify trustworthiness.
+- **Missing data manufactures agreement.** Features never measured for a patient receive zero attribution from every method and every model. Counting these structural zeros raises cross-method agreement from 0.697 to 0.850 and flips sanity verdicts. All rank correlations are therefore computed over each patient's observed features only.
+- **Missingness carries real signal.** Removing all missingness information costs LightGBM about 0.054 ROC-AUC; the window-length shortcut contributes only ≈ 0.004.
+- **The findings survive a landmark design.** With at least one year between the input window and diagnosis (`OASIS_LABEL_MODE=landmark`), discrimination barely changes (LightGBM 0.933, GRU-D 0.904) and the sanity–faithfulness inversion holds in 20 of 20 retrained models.
 
 ---
 
@@ -36,7 +40,7 @@ The scripts are numbered by execution stage. Each writes its outputs to `results
 | 9 | `treeshap_lgbm.py` | Exact TreeSHAP on LightGBM, aggregated to feature level, plus cross-model agreement with the GRU-D attributions. |
 | 10 | `make_figures.py` | Main publication figures (300 DPI): model comparison, ROC/PR, agreement matrix, sanity, faithfulness, hypothesis, TreeSHAP, calibration. |
 | 11 | `make_figures_extended.py` | Supplementary figures: CONSORT flow, per-feature missingness, swimmer plot, decision-curve analysis, SHAP beeswarm, temporal attribution profile. |
-| 12 | `missingness_robustness.py` | Nested-feature ablation (full / no-missrate / no-leak / values-only) over K seeds, isolating the marginal contribution of missingness and the sequence-length control. |
+| 12 | `missingness_robustness.py` | Nested-feature ablation (full / no-missrate / no-leak / values-only / no-missing-info) over K seeds, isolating the marginal contribution of missingness and the sequence-length control. |
 
 Two additional figure scripts accompany the paper:
 
@@ -82,30 +86,25 @@ For an exact, pinned environment (recommended for reproduction) use `requirement
 Run from the project root, passing the dataset path. The models must be trained (stages 2–4) before the explanation scripts (5–9) can load them.
 
 ```bash
-# 1. sanity-check the data module
-python oasis_prognosis_data.py data/integrated_data.csv
-
-# 2–4. models
-python lgbm_baseline.py        data/integrated_data.csv
-python grud_model.py           data/integrated_data.csv
-python transformer_ablation.py data/integrated_data.csv
-
-# 5–9. explanation audit (require the trained GRU-D artifacts from stage 3)
+python oasis_prognosis_data.py   data/integrated_data.csv
+python lgbm_baseline.py          data/integrated_data.csv
+python grud_model.py             data/integrated_data.csv
+python transformer_ablation.py   data/integrated_data.csv   # saves the Transformer used everywhere else
 python xai_grud.py
-python sanity_grud.py          data/integrated_data.csv
+python sanity_grud.py            data/integrated_data.csv
 python faithfulness_grud.py
-python treeshap_lgbm.py        data/integrated_data.csv
-python multi_seed_experiment.py data/integrated_data.csv 20
-
-# 12. robustness
+python triax_bootstrap.py
+python treeshap_lgbm.py          data/integrated_data.csv
+python confusion_consistent.py   data/integrated_data.csv   # confusion matrices + paired AUC comparison
+python multi_seed_experiment.py  data/integrated_data.csv 20
+python triax_multiseed.py        data/integrated_data.csv 20
 python missingness_robustness.py data/integrated_data.csv 20
-
-# 10–11 + extras. figures
 python make_figures.py
-python make_figures_extended.py data/integrated_data.csv
+python make_figures_extended.py  data/integrated_data.csv
 python make_paradox_figure.py
-python confusion_matrices.py   data/integrated_data.csv
 ```
+(or simply `./run_all.ps1`). `confusion_matrices.py` is kept only as a helper library: it retrains the models and
+its output does not match the saved models.
 
 All numeric outputs are written as JSON/CSV under `results/`, and all figures as 300-DPI PNGs under `results/figures/`. Both folders are git-ignored and regenerated by the commands above.
 
@@ -117,7 +116,8 @@ All numeric outputs are written as JSON/CSV under `results/`, and all figures as
 
 - **Leakage control is the defining constraint.** Splitting is at the patient level; standardization, imputation, and feature statistics are fit on training data only; CDR-derived variables are excluded from inputs.
 - **Multi-seed by default.** Headline GRU-D numbers are reported as mean ± 95% CI over 20 seeds; correlation findings report the number of seeds in which they remain significant.
-- **Deterministic vs. stochastic models.** LightGBM is deterministic; the neural models (GRU-D, Transformer) show small run-to-run variation from CPU non-determinism in TensorFlow, so exact decimals may differ slightly between runs while the qualitative pattern holds.
+- **Determinism.** All random sources are seeded with `keras.utils.set_random_seed` and op determinism is enabled, so a given seed reproduces the same model bit for bit (the seed-42 retrain is identical to the representative model). Different hardware or library versions may still change the last decimals.
+- **Landmark sensitivity analysis.** Set `OASIS_LABEL_MODE=landmark` before running to use a design with a true prediction horizon, e.g. `$env:OASIS_LABEL_MODE="landmark"; ./run_all.ps1 -Out results_landmark`.
 
 ---
 
@@ -127,7 +127,7 @@ If this code is useful in your work, please cite the accompanying paper (details
 
 ```bibtex
 @article{placeholder,
-  title   = {A Leakage-Free Benchmark and Multi-Dimensional Evaluation of Explainable AI for Trustworthy Dementia-Progression Prediction},
+  title   = {TriAx: A Three-Axis Explanation Audit Showing that Agreement Does Not Certify Trust in Dementia Prognosis},
   author  = {Jafari Barani M, Garcia-Diaz V, Nunez-Valdez ER, Espana Lopera JC},
   year    = {2026},
   note    = {Manuscript in preparation}

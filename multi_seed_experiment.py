@@ -34,6 +34,7 @@ from lgbm_baseline import binary_metrics
 from xai_grud import (
     METHODS, saliency, smoothgrad, grad_input, integrated_gradients, occlusion,
     pairwise_agreement, mc_dropout, predict_prob,
+    observed_features,
 )
 
 RESULTS_DIR = "results"
@@ -65,10 +66,12 @@ def run_one_seed(ds, seed: int) -> Dict[str, float]:
     unc = mc_dropout(model, Xte, n=50, seed=seed)
     prob = unc["mean"]
     m = binary_metrics(te.y, prob)
+    # [v2] متریک‌های قطعی (بدون dropout) هم ذخیره می‌شوند تا با جدول اصلی قابل‌مقایسه باشند
+    m_det = binary_metrics(te.y, model.predict(Xte, verbose=0).ravel())
 
-    # توافق XAI
+    # توافق XAI — [v2] فقط روی ویژگی‌های مشاهده‌شدهٔ هر بیمار
     attr = _attributions(model, Xte, F)
-    agr = pairwise_agreement(attr)
+    agr = pairwise_agreement(attr, observed_features(Xte, F))
     valid = ~np.isnan(agr)
 
     pred = (prob >= 0.5).astype(int)
@@ -79,6 +82,10 @@ def run_one_seed(ds, seed: int) -> Dict[str, float]:
     r_cor, p_cor = pointbiserialr(correct[valid], agr[valid])
 
     return {
+        "seed": int(seed), "n_train": int(len(tr.y)), "n_test": int(len(te.y)),
+        "roc_auc_deterministic": m_det["roc_auc"], "pr_auc_deterministic": m_det["pr_auc"],
+        "sensitivity_deterministic": m_det["sensitivity"],
+        "specificity_deterministic": m_det["specificity"],
         "roc_auc": m["roc_auc"], "pr_auc": m["pr_auc"],
         "sensitivity": m["sensitivity"], "specificity": m["specificity"],
         "mean_agreement": float(np.nanmean(agr)),
@@ -89,25 +96,39 @@ def run_one_seed(ds, seed: int) -> Dict[str, float]:
 
 
 def aggregate(rows: List[Dict[str, float]]) -> Dict:
-    keys = list(rows[0].keys())
+    keys = [k for k in rows[0].keys() if k not in ("seed", "n_train", "n_test")]
     K = len(rows)
+    # [v2] splitهای تصادفیِ تکراری روی یک کوهورت هم‌پوشانی دارند و مستقل نیستند؛
+    # CI ساده (t·sd/√K) خوش‌بینانه است. اصلاح Nadeau & Bengio (2003):
+    # var ≈ sd² · (1/K + n_test/n_train)
+    ratio = float(np.mean([r["n_test"] / r["n_train"] for r in rows]))
     agg = {}
     for k in keys:
         vals = np.array([r[k] for r in rows], dtype=float)
         mean = float(vals.mean())
         sd = float(vals.std(ddof=1)) if K > 1 else 0.0
         if K > 1:
-            half = student_t.ppf(0.975, K - 1) * sd / np.sqrt(K)
+            tq = student_t.ppf(0.975, K - 1)
+            half = tq * sd / np.sqrt(K)
+            half_nb = tq * sd * np.sqrt(1.0 / K + ratio)
         else:
-            half = 0.0
+            half = half_nb = 0.0
         agg[k] = {"mean": mean, "std": sd,
                   "ci95": [mean - half, mean + half],
+                  "ci95_nadeau_bengio": [mean - half_nb, mean + half_nb],
                   "values": vals.tolist()}
     # شمارش seedهایی که هر همبستگی در آن‌ها معنادار بود (p<0.05)
     agg["_significance_counts"] = {
         "agr_unc_sig": int(sum(r["p_agr_unc"] < 0.05 for r in rows)),
         "agr_ent_sig": int(sum(r["p_agr_ent"] < 0.05 for r in rows)),
         "agr_correct_sig": int(sum(r["p_agr_correct"] < 0.05 for r in rows)),
+        # [v2] شمارش جهت‌دار: فقط seedهایی که معنادار و در جهت فرضیه‌اند
+        "agr_unc_sig_negative": int(sum(r["p_agr_unc"] < 0.05 and r["rho_agr_unc"] < 0 for r in rows)),
+        "agr_ent_sig_negative": int(sum(r["p_agr_ent"] < 0.05 and r["rho_agr_ent"] < 0 for r in rows)),
+        "agr_correct_sig_positive": int(sum(r["p_agr_correct"] < 0.05 and r["r_agr_correct"] > 0 for r in rows)),
+        "agr_unc_negative_direction": int(sum(r["rho_agr_unc"] < 0 for r in rows)),
+        "agr_ent_negative_direction": int(sum(r["rho_agr_ent"] < 0 for r in rows)),
+        "agr_correct_positive_direction": int(sum(r["r_agr_correct"] > 0 for r in rows)),
         "K": K,
     }
     return agg
@@ -165,5 +186,5 @@ def run(csv_path: str, K: int):
 
 if __name__ == "__main__":
     csv = sys.argv[1] if len(sys.argv) > 1 else os.path.join("data", "integrated_data.csv")
-    K = int(sys.argv[2]) if len(sys.argv) > 2 else 3
+    K = int(sys.argv[2]) if len(sys.argv) > 2 else 20   # [v2] پیش‌فرض ۲۰ مطابق مقاله/README
     run(csv, K)

@@ -60,11 +60,49 @@ DEMENTIA_LABEL = 2
 
 SENTINEL_VALUES = [999, 999.0]
 
+# [v2] پاک‌سازی بر اساس بازهٔ معتبر هر ویژگی.
+# در نسخهٔ قبل فقط 999 حذف می‌شد و کدهای «نامعلوم/ارزیابی‌نشده» NACC/UDS
+# (9 در آیتم‌های دودویی، 88.8/99/9999 در قد، 888 در وزن/فشار خون، و مقادیر غیرممکن)
+# به‌عنوان مقدار واقعی با mask=1 وارد مدل می‌شدند.
+# FAQ (۱۰ آیتم × 0..3 → 0..30) و GDS (۱۵ آیتمی → 0..15) در CSV مقادیر خارج از بازه
+# دارند (تا 90 و 29) — احتمالاً کدهای آیتمی 8/9 در جمع لحاظ شده‌اند. این مقادیر
+# NaN می‌شوند؛ اصلاح کامل نیازمند بازسازی جمع از داده‌های آیتمی UDS است.
+BINARY_COLS = ["NPI_Apathy", "BEAPATHY", "GAITDIS", "MOMDEM", "DADDEM"]
+VALID_RANGES: Dict[str, Tuple[float, float]] = {
+    "Memory_Score": (0, 30),     # بازهٔ 0..30 (رفتاری شبیه MMSE)
+    "LOGIMEM": (0, 25),
+    "ANIMALS": (0, 77),
+    "VEG": (0, 77),
+    "digfor": (0, 12),
+    "digback": (0, 12),
+    "GDS_Total": (0, 15),
+    "FAQ_Score": (0, 30),
+    "Education": (0, 30),
+    "Age": (18, 110),
+    "SES": (1, 5),
+    "HEIGHT": (48, 84),          # اینچ
+    "WEIGHT": (70, 400),         # پوند
+    "BPSYS": (60, 260),
+    "BPDIAS": (30, 150),
+}
+
 # پارامترهای تعریف مسئله
 MAX_VISITS = 20               # حداکثر طول توالی (آخرین ویزیت‌ها نگه داشته می‌شوند)
 MIN_INPUT_VISITS = 2          # حداقل ویزیت ورودی لازم
 NEG_MIN_FU_YEARS = 3.0        # منفی‌ها باید حداقل این مدت بدون پیشرفت دنبال شده باشند
 DAYS_PER_YEAR = 365.25
+
+# [v2] حالت تعریف برچسب (از طریق متغیر محیطی OASIS_LABEL_MODE):
+#   "paper"    : طرح مقاله — مثبت: همهٔ ویزیت‌های قبل از اولین دمانس؛
+#                منفی: همهٔ ویزیت‌ها (پیگیری ≥ ۳ سال داخل پنجرهٔ ورودی است).
+#   "landmark" : طرح با افق پیش‌بینی واقعی —
+#                منفی: ورودی = ویزیت‌های تا (آخرین ویزیت − NEG_MIN_FU_YEARS)،
+#                      یعنی ≥ ۳ سال پیگیری بدون دمانس «بعد از» پنجرهٔ ورودی؛
+#                مثبت: ورودی = ویزیت‌های حداقل POS_MIN_GAP_YEARS قبل از اولین دمانس.
+import os
+LABEL_MODE = os.environ.get("OASIS_LABEL_MODE", "paper").strip().lower()
+assert LABEL_MODE in ("paper", "landmark"), f"OASIS_LABEL_MODE نامعتبر: {LABEL_MODE}"
+POS_MIN_GAP_YEARS = float(os.environ.get("OASIS_POS_MIN_GAP_YEARS", "1.0"))
 
 
 # ==================================================================
@@ -80,6 +118,8 @@ class PrognosisDataset:
     y: np.ndarray               # (N,)
     pid: np.ndarray             # (N,)
     feature_names: List[str] = field(default_factory=lambda: list(FEATURE_COLS))
+    # [v2] زمان هر ویزیت (سال از اولین ویزیتِ پنجره)، 0 در padding — برای slope نرمال‌شده با زمان
+    t_years: Optional[np.ndarray] = None   # (N, T)
 
     def __len__(self) -> int:
         return len(self.y)
@@ -89,6 +129,7 @@ class PrognosisDataset:
             values=self.values[idx], mask=self.mask[idx], delta=self.delta[idx],
             seqlen=self.seqlen[idx], y=self.y[idx], pid=self.pid[idx],
             feature_names=list(self.feature_names),
+            t_years=None if self.t_years is None else self.t_years[idx],
         )
 
     def summary(self) -> str:
@@ -104,8 +145,9 @@ class PrognosisDataset:
 # ==================================================================
 
 def _encode_apoe(val) -> float:
+    # [v2] ژنوتیپ گمشده/ناشناخته → NaN (قبلاً −1 با mask=1 بود)
     if pd.isna(val):
-        return -1.0
+        return np.nan
     code = int(val)
     if code in (22, 23, 33):
         return 0.0
@@ -113,10 +155,29 @@ def _encode_apoe(val) -> float:
         return 1.0
     if code == 44:
         return 2.0
-    return -1.0
+    return np.nan
 
 
-def load_raw(csv_path: str) -> pd.DataFrame:
+def clean_values(df: pd.DataFrame, verbose: bool = False) -> pd.DataFrame:
+    """[v2] کدهای sentinel و مقادیر خارج از بازه → NaN."""
+    report = {}
+    for c in BINARY_COLS:
+        if c in df.columns:
+            bad = df[c].notna() & ~df[c].isin([0, 1])
+            report[c] = int(bad.sum())
+            df.loc[bad, c] = np.nan
+    for c, (lo, hi) in VALID_RANGES.items():
+        if c in df.columns:
+            bad = df[c].notna() & ((df[c] < lo) | (df[c] > hi))
+            report[c] = int(bad.sum())
+            df.loc[bad, c] = np.nan
+    if verbose:
+        print("  [clean] مقادیر نامعتبر → NaN: " +
+              ", ".join(f"{k}={v}" for k, v in report.items() if v))
+    return df
+
+
+def load_raw(csv_path: str, verbose: bool = False) -> pd.DataFrame:
     """خواندن CSV و پاک‌سازی اولیه — بدون هیچ imputation."""
     df = pd.read_csv(csv_path, low_memory=False)
     df.columns = df.columns.str.strip()
@@ -124,6 +185,7 @@ def load_raw(csv_path: str) -> pd.DataFrame:
     # sentinel 999 → NaN
     num_cols = df.select_dtypes(include="number").columns
     df[num_cols] = df[num_cols].replace(SENTINEL_VALUES, np.nan)
+    df = clean_values(df, verbose=verbose)
 
     # encode دموگرافیک‌ها
     if "APOE_risk" in df.columns:
@@ -159,12 +221,23 @@ def _label_and_window(patient_df: pd.DataFrame) -> Optional[Tuple[int, pd.DataFr
 
     if len(dem_idx) > 0:
         first_dem = int(dem_idx[0])
-        window = patient_df.iloc[:first_dem]          # قبل از اولین دمانس
+        if LABEL_MODE == "landmark":
+            cutoff = days[first_dem] - POS_MIN_GAP_YEARS * DAYS_PER_YEAR
+            window = patient_df.iloc[:first_dem][days[:first_dem] <= cutoff]
+        else:
+            window = patient_df.iloc[:first_dem]          # قبل از اولین دمانس
         if len(window) >= MIN_INPUT_VISITS:
             return 1, window
         return None
     else:
         fu_years = (days[-1] - days[0]) / DAYS_PER_YEAR
+        if LABEL_MODE == "landmark":
+            # ورودی فقط تا جایی که حداقل NEG_MIN_FU_YEARS پیگیری بعد از آن وجود دارد
+            cutoff = days[-1] - NEG_MIN_FU_YEARS * DAYS_PER_YEAR
+            window = patient_df[days <= cutoff]
+            if len(window) >= MIN_INPUT_VISITS:
+                return 0, window
+            return None
         if fu_years >= NEG_MIN_FU_YEARS and len(patient_df) >= MIN_INPUT_VISITS:
             return 0, patient_df
         return None
@@ -175,7 +248,7 @@ def _label_and_window(patient_df: pd.DataFrame) -> Optional[Tuple[int, pd.DataFr
 # ==================================================================
 
 def _build_patient_tensors(window: pd.DataFrame
-                           ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, int]:
+                           ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, int, np.ndarray]:
     """
     ساخت (values, mask, delta) برای ویزیت‌های یک بیمار، سپس pre-padding تا MAX_VISITS.
 
@@ -198,8 +271,10 @@ def _build_patient_tensors(window: pd.DataFrame
         delta[t] = gap + np.where(mask[t - 1] == 0, delta[t - 1], 0.0)
 
     # نگه‌داشتن آخرین MAX_VISITS ویزیت (جدیدترها مهم‌تر)
+    t_years = (days - days[0]) / DAYS_PER_YEAR
     if v > MAX_VISITS:
         vals, mask, delta = vals[-MAX_VISITS:], mask[-MAX_VISITS:], delta[-MAX_VISITS:]
+        t_years = t_years[-MAX_VISITS:]
         v = MAX_VISITS
 
     seqlen = v
@@ -210,8 +285,9 @@ def _build_patient_tensors(window: pd.DataFrame
         vals = np.vstack([np.zeros((pad, F)), vals])
         mask = np.vstack([np.zeros((pad, F)), mask])
         delta = np.vstack([np.zeros((pad, F)), delta])
+        t_years = np.concatenate([np.zeros(pad), t_years])
 
-    return vals, mask, delta, seqlen
+    return vals, mask, delta, seqlen, t_years
 
 
 # ==================================================================
@@ -219,10 +295,10 @@ def _build_patient_tensors(window: pd.DataFrame
 # ==================================================================
 
 def build_prognosis_dataset(csv_path: str, verbose: bool = True) -> PrognosisDataset:
-    df = load_raw(csv_path)
+    df = load_raw(csv_path, verbose=verbose)
 
     values_list, mask_list, delta_list = [], [], []
-    seqlen_list, y_list, pid_list = [], [], []
+    seqlen_list, y_list, pid_list, t_list = [], [], [], []
 
     n_total = df[ID_COL].nunique()
     n_baseline_dem = 0
@@ -242,7 +318,8 @@ def build_prognosis_dataset(csv_path: str, verbose: bool = True) -> PrognosisDat
             continue
 
         y, window = res
-        vals, mask, delta, seqlen = _build_patient_tensors(window)
+        vals, mask, delta, seqlen, t_years = _build_patient_tensors(window)
+        t_list.append(t_years)
 
         values_list.append(vals)
         mask_list.append(mask)
@@ -265,12 +342,14 @@ def build_prognosis_dataset(csv_path: str, verbose: bool = True) -> PrognosisDat
         y=np.array(y_list, dtype=np.int64),
         pid=np.array(pid_list, dtype=object),
         feature_names=list(FEATURE_COLS),
+        t_years=np.array(t_list),
     )
 
     if verbose:
         print("=" * 64)
         print("ساخت دیتاست prognosis (پیشرفت به دمانس)")
         print("=" * 64)
+        print(f"  حالت برچسب (OASIS_LABEL_MODE): {LABEL_MODE}")
         print(f"  کل بیماران در CSV          : {n_total}")
         print(f"  حذف‌شده (در ابتدا دمانس)    : {n_baseline_dem}")
         print(f"  حذف‌شده (ویزیت کم)          : {n_short}")
@@ -325,12 +404,13 @@ class LeakFreeImputerScaler:
             np.nanmean(flat_v[flat_m[:, f], f]) if flat_m[:, f].any() else 0.0
             for f in range(F)
         ])
-        # برای scaler: ابتدا impute موقت با همین میانگین، بعد mean/std
-        imputed = self._impute(values, mask)
-        valid_rows = mask.reshape(-1, F).any(axis=1)  # ردیف‌های غیر-padding
-        flat_imp = imputed.reshape(-1, F)[valid_rows]
-        self.scaler_mean_ = flat_imp.mean(axis=0)
-        self.scaler_std_ = flat_imp.std(axis=0) + 1e-8
+        # [v2] آماره‌های scaler فقط از مقادیر مشاهده‌شدهٔ train (مطابق بخش ۳.۳ مقاله)؛
+        # قبلاً روی مقادیر imputeشده (ffill + میانگین) حساب می‌شد.
+        self.scaler_mean_ = self.feat_mean_.copy()
+        self.scaler_std_ = np.array([
+            np.nanstd(flat_v[flat_m[:, f], f]) if flat_m[:, f].sum() > 1 else 1.0
+            for f in range(F)
+        ]) + 1e-8
         return self
 
     def _impute(self, values: np.ndarray, mask: np.ndarray) -> np.ndarray:
