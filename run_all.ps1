@@ -1,3 +1,4 @@
+# Release v2.1 (2026-10-17) | this file last changed in v2.1
 # Run the full v2 pipeline in order. Usage:
 #   ..\oasis3_prognosis\oasis3\Scripts\Activate.ps1
 #   .\run_all.ps1                 # paper label design

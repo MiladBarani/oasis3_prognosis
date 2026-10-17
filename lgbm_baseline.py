@@ -1,4 +1,5 @@
 """
+Release v2.1 (2026-10-17) | this file last changed in v2.1
 lgbm_baseline.py — File 2/N
 ==================================================================
 Baseline قویِ LightGBM برای مسئلهٔ «پیشرفت به دمانس».

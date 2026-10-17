@@ -1,4 +1,5 @@
 """
+Release v2.1 (2026-10-17) | this file last changed in v2.1
 triax_multiseed.py — گامِ ۳: Axis 2 و Axis 3 روی چند seed
 ==================================================================
 برای هر seed، دقیقاً مثلِ multi_seed_experiment.py:

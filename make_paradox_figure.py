@@ -1,4 +1,5 @@
 """
+Release v2.1 (2026-10-17) | this file last changed in v2.0
 make_paradox_figure.py — File 13/N
 ==================================================================
 شکلِ امضای مقاله: «نقشهٔ sanity ↔ faithfulness».

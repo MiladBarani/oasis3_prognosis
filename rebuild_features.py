@@ -1,4 +1,5 @@
 """
+Release v2.1 (2026-10-17) | this file last changed in v2.1
 rebuild_features.py — File 0/N  [v2.1]
 ==================================================================
 بازسازی ویژگی‌های FAQ و GDS از فرم‌های آیتمی UDS و تغییر نام Memory_Score به MMSE.

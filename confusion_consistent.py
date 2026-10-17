@@ -1,4 +1,5 @@
 """
+Release v2.1 (2026-10-17) | this file last changed in v2.1
 confusion_consistent.py — گامِ ۱: confusion matrix هم‌راستا با جدول ۲
 ==================================================================
 مشکل: confusion_matrices.py مدل‌های GRU-D و Transformer را دوباره آموزش

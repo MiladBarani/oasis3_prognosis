@@ -1,4 +1,5 @@
 """
+Release v2.1 (2026-10-17) | this file last changed in v2.1
 transformer_ablation.py — File 4/N
 ==================================================================
 مدل ablation: یک Transformer کوچک برای «پیشرفت به دمانس».

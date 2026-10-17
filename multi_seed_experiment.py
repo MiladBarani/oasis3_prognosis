@@ -1,4 +1,5 @@
 """
+Release v2.1 (2026-10-17) | this file last changed in v2.1
 multi_seed_experiment.py — File 8/N
 ==================================================================
 اجراکنندهٔ چند-seed: کل آزمایش (split تازه + آموزش GRU-D + متریک‌ها +
