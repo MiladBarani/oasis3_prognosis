@@ -1,5 +1,5 @@
 """
-Release v2.1 (2026-10-17) | this file last changed in v2.1
+Release v2.2 (2026-10-17) | this file last changed in v2.1
 treeshap_lgbm.py — File 9/N
 ==================================================================
 TreeSHAP روی LightGBM (بهترین مدل) + مقایسهٔ بین‌مدلی با GRU-D.

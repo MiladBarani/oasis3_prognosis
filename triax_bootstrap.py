@@ -1,5 +1,5 @@
 """
-Release v2.1 (2026-10-17) | this file last changed in v2.0
+Release v2.2 (2026-10-17) | this file last changed in v2.0
 triax_bootstrap.py — گامِ ۲: پایداریِ وارونگیِ sanity↔faithfulness (bootstrap روی بیماران)
 ==================================================================
 روی همان مدلِ نمایندهٔ ذخیره‌شده (results/artifacts/grud_model.keras):

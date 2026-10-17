@@ -5,7 +5,11 @@
 > pipeline. See [CHANGES_v2.md](CHANGES_v2.md) for the complete list. The v1 code remains available under the tag `v1.0`.
 >
 > **Version 2.1** rebuilds the FAQ and GDS totals from the item-level UDS forms (the integrated file had summed item
-> codes 8/9 into the FAQ and counted the GDS twice) and renames `Memory_Score` to `MMSE`. Nothing else changed.
+> codes 8/9 into the FAQ and counted the GDS twice) and renames `Memory_Score` to `MMSE`.
+>
+> **Version 2.2** switches the input to an integration that attaches each form to the nearest CDR visit within ±60 days
+> (cognitive tests are rarely given on the CDR day), which reduces missingness from 33% to 21% of input cells. Every
+> feature was verified against the raw forms. The models and analyses are unchanged.
 
 A reproducible pipeline for predicting **progression to dementia** in longitudinal clinical data, paired with a rigorous, multi-axis framework for **validating** the explanations rather than merely computing them. Built on the OASIS-3 cohort.
 
@@ -18,13 +22,13 @@ The project has two tightly linked goals:
 
 ## Key findings
 
-Numbers are from v2.1 (FAQ and GDS rebuilt from the item-level forms).
+Numbers are from v2.2 (input data integrated with ±60-day matching; FAQ prorated, GDS from the form total).
 
-- **A strong tabular model matches time-aware deep models.** On the held-out test set, LightGBM reaches ROC-AUC 0.942, GRU-D 0.939 (0.927 ± 0.022 over 20 seeds) and a Transformer 0.892. LightGBM and GRU-D do not differ (paired bootstrap, +0.003, p = 0.74); both exceed the Transformer.
-- **Sanity and faithfulness rank the methods in opposite directions.** Saliency and SmoothGrad pass the Adebayo-style sanity check (similarity ≈ 0) but are the least faithful; occlusion and Integrated Gradients are the most faithful but only weakly model-dependent. The two rankings correlate at ρ = −0.50 on the representative model, negative in 100% of bootstrap resamples and in 20 of 20 retrained models (mean −0.56). High cross-method agreement therefore does **not** certify trustworthiness.
-- **Missing data manufactures agreement.** Features never measured for a patient receive zero attribution from every method and every model. Counting these structural zeros raises cross-method agreement from 0.692 to 0.849 and flips sanity verdicts. All rank correlations are therefore computed over each patient's observed features only.
-- **Missingness carries real signal.** Removing all missingness information costs LightGBM about 0.047 ROC-AUC; the window-length shortcut contributes only ≈ 0.003.
-- **The findings largely survive a landmark design.** With at least one year between the input window and diagnosis (`OASIS_LABEL_MODE=landmark`), discrimination is unchanged (LightGBM 0.946, GRU-D 0.929). The sanity–faithfulness inversion holds in 99.7% of bootstrap resamples and in 18 of 20 retrained models; in the other two, gradient×input falls narrowly below the pure-gradient methods in faithfulness.
+- **A strong tabular model matches or slightly exceeds time-aware deep models.** On the held-out test set, LightGBM reaches ROC-AUC 0.943, GRU-D 0.922 (0.927 ± 0.018 over 20 seeds) and a Transformer 0.892. LightGBM exceeds GRU-D by a small margin (paired bootstrap, +0.022, p = 0.044; not significant under the landmark design); both exceed the Transformer.
+- **Sanity and faithfulness rank the methods in opposite directions.** Saliency and SmoothGrad pass the Adebayo-style sanity check (similarity ≈ 0) but are the least faithful; occlusion and Integrated Gradients are the most faithful but only weakly model-dependent. The two rankings correlate at ρ = −0.60 on the representative model, negative in 100% of bootstrap resamples and in 20 of 20 retrained models (mean −0.58). High cross-method agreement therefore does **not** certify trustworthiness.
+- **Missing data manufactures agreement.** Features never measured for a patient receive zero attribution from every method and every model. Counting these structural zeros raises cross-method agreement from 0.684 to 0.761 (from 0.69 to 0.85 with a stricter same-day integration that leaves more cells missing). All rank correlations are therefore computed over each patient's observed features only.
+- **Missingness carries some signal.** Removing all missingness information costs LightGBM about 0.046 ROC-AUC; the window-length shortcut contributes only ≈ 0.005.
+- **The findings survive a landmark design.** With at least one year between the input window and diagnosis (`OASIS_LABEL_MODE=landmark`), discrimination is unchanged (LightGBM 0.952, GRU-D 0.939) and the sanity–faithfulness inversion holds in 99.9% of bootstrap resamples and in 20 of 20 retrained models.
 
 ---
 
@@ -34,7 +38,7 @@ The scripts are numbered by execution stage. Each writes its outputs to `results
 
 | Stage | Script | Role |
 |------|--------|------|
-| 0 | `rebuild_features.py` | Rebuilds the FAQ and GDS totals from the item-level UDS forms (B7, B6), renames `Memory_Score` to `MMSE`, and writes `data/integrated_data_rebuilt.csv` with a JSON report. |
+| 0 | `rebuild_features.py` | Drops visits without a CDR label, recomputes FAQ (prorated) and checks GDS against the item-level UDS forms (B7, B6) using the same ±60-day match, renames `Memory_Score` to `MMSE`, and writes `data/integrated_data_rebuilt.csv` with a JSON report. |
 | 1 | `oasis_prognosis_data.py` | Leakage-free data module: builds the longitudinal tensor (values, mask, time deltas), defines the progression label, and provides patient-level splitting and a leak-free imputer/scaler. **All other scripts import from this.** |
 | 2 | `lgbm_baseline.py` | Strong LightGBM baseline on per-patient aggregated features (last / mean / slope / missing-rate). Native NaN handling — no imputation, no leakage. Repeated stratified CV + bootstrap CIs. |
 | 3 | `grud_model.py` | The main deep model: a GRU-D cell (Che et al., 2018) modelling missingness, irregular time, and recurrence directly in the architecture. Observed-only standardization; CV + test evaluation. |
@@ -58,9 +62,9 @@ Two additional figure scripts accompany the paper:
 
 ## Data
 
-This code targets the **OASIS-3** longitudinal cohort. The integrated CSV is expected at `data/integrated_data.csv` with one row per visit and columns including `OASISID`, `days_to_visit`, cognitive/clinical measures, and the `CDRTOT` / `Label` fields used to derive progression.
+This code targets the **OASIS-3** longitudinal cohort. The integrated CSV is expected at `data/integrated_data_dropin.csv` with one row per CDR visit (other forms attached to the nearest CDR visit within ±60 days) and columns including `OASISID`, `days_to_visit`, cognitive/clinical measures, and the `CDRTOT` / `Label` fields used to derive progression.
 
-> **The dataset is not included in this repository.** OASIS-3 is released under a data-use agreement and cannot be redistributed. Request access at [OASIS-3](https://www.oasis-brains.org/) and place your integrated CSV at `data/integrated_data.csv`. Also copy two raw UDS forms from the OASIS-3 release into `data/raw/`: `functional_assessment_faq_B7.csv` and `OASIS3_UDSb6_gds.csv`; stage 0 uses them to rebuild the FAQ and GDS totals. The `data/` folder and all `*.csv` files are git-ignored.
+> **The dataset is not included in this repository.** OASIS-3 is released under a data-use agreement and cannot be redistributed. Request access at [OASIS-3](https://www.oasis-brains.org/) and place your integrated CSV (±60-day matching) at `data/integrated_data_dropin.csv`. Also copy two raw UDS forms from the OASIS-3 release into `data/raw/`: `functional_assessment_faq_B7.csv` and `OASIS3_UDSb6_gds.csv`; stage 0 uses them to rebuild the FAQ and GDS totals. The `data/` folder and all `*.csv` files are git-ignored.
 
 The task is defined only over participants who are **non-demented at baseline**, have a minimum number of input visits, and a valid prediction window; the label is progression to dementia within the follow-up window. CDR-derived variables are deliberately excluded from the model inputs to prevent target leakage.
 
@@ -93,7 +97,7 @@ For an exact, pinned environment (recommended for reproduction) use `requirement
 Run from the project root, passing the dataset path. The models must be trained (stages 2–4) before the explanation scripts (5–9) can load them.
 
 ```bash
-python rebuild_features.py       data/integrated_data.csv data/raw data/integrated_data_rebuilt.csv
+python rebuild_features.py       data/integrated_data_dropin.csv data/raw data/integrated_data_rebuilt.csv
 python oasis_prognosis_data.py   data/integrated_data_rebuilt.csv
 python lgbm_baseline.py          data/integrated_data_rebuilt.csv
 python grud_model.py             data/integrated_data_rebuilt.csv

@@ -1,5 +1,5 @@
 """
-Release v2.1 (2026-10-17) | this file last changed in v2.1
+Release v2.2 (2026-10-17) | this file last changed in v2.1
 clinical_metrics.py — کالیبراسیون و DCA برای مقاله  [v2.1]
 ==================================================================
 اعداد بخش 5.1b مقاله (ECE، Brier، میانگین احتمال، net benefit) قبلاً در هیچ JSONی

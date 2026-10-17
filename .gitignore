@@ -31,4 +31,4 @@ data/
 .DS_Store
 Thumbs.db
 # لاگ اجرا
-run_v2.1/
+run_v*/

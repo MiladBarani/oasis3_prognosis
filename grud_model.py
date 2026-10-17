@@ -1,5 +1,5 @@
 """
-Release v2.1 (2026-10-17) | this file last changed in v2.1
+Release v2.2 (2026-10-17) | this file last changed in v2.1
 grud_model.py — File 3/N
 ==================================================================
 مدل اصلیِ عمیق: GRU-D (Che et al., 2018) برای «پیشرفت به دمانس».

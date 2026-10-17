@@ -1,5 +1,5 @@
 """
-Release v2.1 (2026-10-17) | this file last changed in v2.1
+Release v2.2 (2026-10-17) | this file last changed in v2.1
 sanity_grud.py — File 6/N
 ==================================================================
 Sanity check روش‌های XAI (Adebayo et al., 2018) برای GRU-D.

@@ -1,5 +1,5 @@
 """
-Release v2.1 (2026-10-17) | this file last changed in v2.0
+Release v2.2 (2026-10-17) | this file last changed in v2.2
 make_paradox_figure.py — File 13/N
 ==================================================================
 شکلِ امضای مقاله: «نقشهٔ sanity ↔ faithfulness».
@@ -93,8 +93,11 @@ def run():
         x, y = sanity_validity[m], S[m]
         ax.scatter(x, y, s=220, color=st["c"], edgecolor="white", lw=1.8, zorder=4)
         dy = -14 if rank % 2 == 0 else 10
-        ax.annotate(f"{st['label']} ({y:.3f})", (x, y), xytext=(10, dy),
-                    textcoords="offset points", fontsize=9.2, ha="left",
+        # [v2.2] اگر نقطهٔ دیگری نزدیک و سمت راست باشد، برچسب سمت چپ می‌رود تا روی آن نیفتد
+        crowded = any(0 < sanity_validity[o] - x < 0.2 and abs(S[o] - y) < 0.15 * yr
+                      for o in methods if o != m)
+        ax.annotate(f"{st['label']} ({y:.3f})", (x, y), xytext=(-10 if crowded else 10, dy),
+                    textcoords="offset points", fontsize=9.2, ha="right" if crowded else "left",
                     va="center", color="#1a1a1a", zorder=5,
                     arrowprops=dict(arrowstyle="-", color="#999", lw=0.6))
 

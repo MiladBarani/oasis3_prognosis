@@ -1,5 +1,5 @@
 """
-Release v2.1 (2026-10-17) | this file last changed in v2.1
+Release v2.2 (2026-10-17) | this file last changed in v2.1
 [v2] هشدار: این اسکریپت GRU-D و Transformer را دوباره آموزش می‌دهد و خروجی‌اش با مدل‌های
 ذخیره‌شده (جدول ۲) یکی نیست. برای شکل/اعداد مقاله از confusion_consistent.py استفاده کنید؛
 این فایل فقط به‌عنوان کتابخانهٔ توابع کمکی (cm_stats, draw_panel) نگه داشته شده است.

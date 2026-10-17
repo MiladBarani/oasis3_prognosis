@@ -1,11 +1,11 @@
-# Release v2.1 (2026-10-17) | this file last changed in v2.1
+# Release v2.2 (2026-10-17) | this file last changed in v2.2
 # Run the full v2 pipeline in order. Usage:
 #   ..\oasis3_prognosis\oasis3\Scripts\Activate.ps1
 #   .\run_all.ps1                 # paper label design
 #   .\run_all.ps1 -K 5            # fewer seeds for a quick run
 #   $env:OASIS_LABEL_MODE="landmark"; .\run_all.ps1 -Out results_landmark
 param(
-    [string]$Source = "data/integrated_data.csv",
+    [string]$Source = "data/integrated_data_dropin.csv",
     [string]$Raw = "data/raw",
     [string]$Csv = "data/integrated_data_rebuilt.csv",
     [int]$K = 20,
