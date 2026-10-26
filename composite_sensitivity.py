@@ -1,6 +1,6 @@
 """
 Release v2.3 (2026-10-26) | this file last changed in v2.3
-composite_sensitivity.py — File 18/N  [v2.3, standalone, no retraining]
+composite_sensitivity.py: File 18/N  [v2.3, standalone, no retraining]
 ==================================================================
 Review item 4: is the sanity-faithfulness inversion an artefact of the
 equal-weight composite S = Del + Ins + Compr - Suff (Eq. 20)?

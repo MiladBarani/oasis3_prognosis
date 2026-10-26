@@ -1,6 +1,6 @@
 """
 Release v2.3 (2026-10-26) | this file last changed in v2.3
-structural_zero_example.py — File 19b/N  [v2.3, standalone]
+structural_zero_example.py: File 19b/N  [v2.3, standalone]
 ==================================================================
 Review item 7: the small worked example of the structural-zero artefact.
 Two methods rank a patient's 4 observed features in unrelated orders

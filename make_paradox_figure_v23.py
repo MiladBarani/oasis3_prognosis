@@ -1,6 +1,6 @@
 """
 Release v2.3 (2026-10-26) | this file last changed in v2.3
-make_paradox_figure_v23.py — File 13b/N  [v2.3, standalone]
+make_paradox_figure_v23.py: File 13b/N  [v2.3, standalone]
 ==================================================================
 Same sanity <-> faithfulness map as make_paradox_figure.py, without the
 PASS / WEAK / FAIL bands (review item 6: the categorical verdicts were

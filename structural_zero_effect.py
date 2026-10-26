@@ -1,6 +1,6 @@
 """
 Release v2.3 (2026-10-26) | this file last changed in v2.3
-structural_zero_effect.py — File 19/N  [v2.3, standalone, no retraining]
+structural_zero_effect.py: File 19/N  [v2.3, standalone, no retraining]
 ==================================================================
 Review item 7: one place for the effect of never-observed features
 (structural zeros) on the rank-based audit metrics.
