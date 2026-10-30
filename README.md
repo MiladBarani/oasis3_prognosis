@@ -105,12 +105,11 @@ pip install -r requirements_lock.txt   # exact versions used for the paper
 # or: pip install -r requirements.txt  # unpinned
 ```
 
+**Windows note.** Some files inside the TensorFlow package have very long paths. If Windows long path support is off and the virtual environment sits in a deep folder, `pip install` stops with "No such file or directory" under `site-packages\tensorflow\include`. Enable long paths (see the pip documentation) or create the environment in a short folder.
+
 Main pinned versions in `requirements_lock.txt`: numpy 2.4.6, pandas 3.0.3, scikit-learn 1.9.0, scipy 1.17.1, tensorflow 2.21.0, keras 3.14.1, lightgbm 4.6.0, shap 0.52.0, matplotlib 3.11.0, pillow 12.2.0.
 
-**Differences between `requirements.txt` and the imports (not changed, reported here).** A scan of all scripts found:
-- `statsmodels`, `Boruta` and `imbalanced-learn` are listed but not imported by any script;
-- `pillow` (`PIL`) is imported by `clinical_metrics.py` but not listed (matplotlib installs it);
-- `keras` is imported directly and is installed with `tensorflow`.
+`requirements.txt` lists exactly the third-party packages that the scripts import: numpy, pandas, scikit-learn, scipy, matplotlib, tensorflow, lightgbm, shap and pillow. `keras` is imported directly and is installed with `tensorflow`. In v2.4e, `statsmodels`, `Boruta` and `imbalanced-learn` were removed from both files because no script imports them and no other package needs them; `pillow` was added because `clinical_metrics.py` imports it. `requirements_lock.txt` is a UTF-8 text file.
 
 ---
 
