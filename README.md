@@ -185,7 +185,7 @@ python make_figures_v25b.py
 |---|---|---|
 | Fig. 1 Pipeline overview | drawn by hand (`Graphics/Graphics.vsdx`, outside this repository) | |
 | Fig. 2 Landmark design timeline | `make_figures_v25.py` | `results/figures/fig_landmark_timeline_v2.5.pdf` |
-| Fig. 3 Cohort selection (CONSORT, one column) | `make_figures_v25b.py` | `results/figures/fig_consort_v2.5b.pdf` |
+| Fig. 3 Cohort selection (CONSORT, one column) | drawn by hand in Visio (since paper v2.5i; outside this repository). The counts match the output of `make_figures_v25b.py` | `fig3_consort_visio.png` in the paper folder |
 | Fig. 4 Combined audit figure | `make_figures_v25.py` | `results/figures/figMain_audit_v2.5.pdf` |
 | Table 1 Positioning among XAI-evaluation works | literature (no script) | |
 | Table 2 The 22 input variables (form, missingness) | `variable_summary_v24.py` | `results/xai/variable_summary.json` |
@@ -209,7 +209,7 @@ python make_figures_v25b.py
 | Table S8 Valid ranges and units of the 22 variables | `variable_summary_v24.py` | `results/xai/variable_summary.json` |
 | Algorithm S1 Cohort and per-seed protocol | written by hand | |
 
-This table is for paper v2.5 (HISS). **Fig. 1 is the only figure not made by a script**: it is a Visio diagram, and its fonts are fixed by hand. **Check (5 Nov 2026):** every other image used by the paper and the Supplement was compared with the output file above by SHA-256, and all are identical (including `Fig_3_calibration_dca.png` and `fig10_confusion_matrices_consistent.png`, which the paper folder stores as `Fig_3.png` and `fig10_confusion_matrices.png`).
+This table is for paper v2.5 (HISS). **Fig. 1 and Fig. 3 are Visio diagrams; all other figures come from scripts.** The fonts of Fig. 1 are fixed by hand, and the counts in Fig. 3 match the cohort counts of `make_figures_v25b.py`. **Check (5 Nov 2026):** every other image used by the paper and the Supplement was compared with the output file above by SHA-256, and all are identical (including `Fig_3_calibration_dca.png` and `fig10_confusion_matrices_consistent.png`, which the paper folder stores as `Fig_3.png` and `fig10_confusion_matrices.png`).
 
 ---
 
