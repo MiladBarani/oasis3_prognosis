@@ -1,6 +1,6 @@
 # TriAx: A Three-Axis Explanation Audit Showing that Agreement Does Not Certify Trust in Dementia Prognosis
 
-This repository contains the code of the TriAx paper (version 2.5 of the manuscript, prepared for *Health Information Science and Systems*; data, models and locked results of release v2.2). It is archived on Zenodo as version v2.5-hiss: [https://doi.org/10.5281/zenodo.23975369](https://doi.org/10.5281/zenodo.23975369). It builds a leakage-controlled task of progression to dementia from the OASIS-3 cohort and trains three models on it: LightGBM, GRU-D and a small Transformer. It then audits the explanations of the GRU-D model with five attribution methods on three axes: cross-method agreement, sanity (dependence on the learned weights) and faithfulness (impact on the prediction). The audit tests whether the two validity axes rank the methods in the same order, and checks how robust the answer is.
+This repository contains the code of the TriAx paper (version 2.6 of the manuscript, prepared for *Health Information Science and Systems*; data, models and locked results of release v2.2). It is archived on Zenodo as version v2.6-hiss: [https://doi.org/10.5281/zenodo.23975368](https://doi.org/10.5281/zenodo.23975368) (concept DOI; it resolves to the latest version). It builds a leakage-controlled task of progression to dementia from the OASIS-3 cohort and trains three models on it: LightGBM, GRU-D and a small Transformer. It then audits the explanations of the GRU-D model with five attribution methods on three axes: cross-method agreement, sanity (dependence on the learned weights) and faithfulness (impact on the prediction). The audit tests whether the two validity axes rank the methods in the same order, and checks how robust the answer is.
 
 ---
 
@@ -69,10 +69,11 @@ All scripts run from the project root and write under `results/` (git-ignored). 
 | `make_figures_v24c.py` | Standalone (v2.4c) | Final combined audit figure (Fig. 4) and landmark timeline (Fig. 2), both at text width with fonts of at least 8 pt | JSON files of both designs | `results/figures/figMain_audit_v2.4c`, `fig_landmark_timeline_v2.4c` (`.png`, `.pdf`) |
 | `make_figures_v25.py` | Standalone (v2.5) | Figs. 2 and 4 of the HISS version (same layout as v2.4c, fonts at least 8 pt at the 6.30 in text width) and a two-column CONSORT draft | JSON files of both designs; rebuilt CSV (cohort counts) | `results/figures/figMain_audit_v2.5`, `fig_landmark_timeline_v2.5`, `fig_consort_v2.5` (`.png`, `.pdf`) |
 | `make_figures_v25b.py` | Standalone (v2.5b) | Fig. 3 (CONSORT) for one column: 84 mm wide, 9 pt fonts, same counts | rebuilt CSV (cohort counts) | `results/figures/fig_consort_v2.5b` (`.png`, `.pdf`) |
+| `make_figures_v26.py` | Standalone (v2.6) | Figs. 4 (ROC and reliability curves, 6.30 in) and 5 (agreement matrix, 3.00 in) of the main text, Figs. S3 (precision-recall) and S4 (decision curve) of the Supplement (4.0 in); fixed canvas, every text at least 8 pt; stops unless ROC-AUC 0.922, PR-AUC 0.667, ECE 0.110 and offset +0.045 are reproduced | `results/artifacts/test_probs.npz`, `results/xai/agreement_matrix.csv`, `results/clinical_metrics.json` | `results/figures/figMain_roc_calibration_v2.6`, `figMain_agreement_v2.6`, `figS_pr_v2.6`, `figS_dca_v2.6` (`.png`, `.pdf`) |
 
 Other files: `run_all.ps1` runs the pipeline scripts of release v2.2 in order (not the standalone scripts); `requirements.txt` and `requirements_lock.txt` list the dependencies; `CHANGES_v2.md` lists the corrections made in v2.0; `VERSION` holds the code release (2.2).
 
-The figure scripts of v2.4 and v2.5 never overwrite an existing output; delete the old file first if you want to redraw it.
+The figure scripts of v2.4 to v2.6 never overwrite an existing output; delete the old file first if you want to redraw it.
 
 ---
 
@@ -158,7 +159,7 @@ Remove-Item Env:OASIS_LABEL_MODE
 Rename-Item results_primary results
 ```
 
-### Step 3. Standalone scripts of v2.3 to v2.5 (no training)
+### Step 3. Standalone scripts of v2.3 to v2.6 (no training)
 
 They need both `results/` and `results_landmark/`. Run them in this order:
 
@@ -173,6 +174,7 @@ python make_figure_main_v24.py
 python make_figures_v24c.py
 python make_figures_v25.py
 python make_figures_v25b.py
+python make_figures_v26.py
 ```
 
 `make_figures_v24.py`, `make_figure_main_v24.py` and `make_figures_v24c.py` also read `results_v2.1_backup/xai/triax_bootstrap.json` and `triax_multiseed.json` (the "same-day" rows of Fig. 4). These two files come from the run of release v2.1 (tag `v2.1`), which used the same-day integration of the forms (`data/integrated_data.csv`). They are not produced by the v2.2 pipeline.
@@ -186,7 +188,9 @@ python make_figures_v25b.py
 | Fig. 1 Pipeline overview | drawn by hand (`Graphics/Graphics.vsdx`, outside this repository) | |
 | Fig. 2 Landmark design timeline | `make_figures_v25.py` | `results/figures/fig_landmark_timeline_v2.5.pdf` |
 | Fig. 3 Cohort selection (CONSORT, one column) | drawn by hand in Visio (since paper v2.5i; outside this repository). The counts match the output of `make_figures_v25b.py` | `fig3_consort_visio.png` in the paper folder |
-| Fig. 4 Combined audit figure | `make_figures_v25.py` | `results/figures/figMain_audit_v2.5.pdf` |
+| Fig. 4 ROC and reliability curves | `make_figures_v26.py` | `results/figures/figMain_roc_calibration_v2.6.pdf` |
+| Fig. 5 Agreement matrix (one column) | `make_figures_v26.py` | `results/figures/figMain_agreement_v2.6.pdf` |
+| Fig. 6 Combined audit figure | `make_figures_v25.py` | `results/figures/figMain_audit_v2.5.pdf` |
 | Table 1 Positioning among XAI-evaluation works | literature (no script) | |
 | Table 2 The 22 input variables (form, missingness) | `variable_summary_v24.py` | `results/xai/variable_summary.json` |
 | Table 3 Discrimination | `lgbm_baseline.py`, `grud_model.py`, `transformer_ablation.py`, `multi_seed_experiment.py` | `lgbm_cv_results.json`, `grud_results.json`, `transformer_results.json`, `multiseed_summary.json` |
@@ -201,15 +205,14 @@ python make_figures_v25b.py
 | Table S7 Agreement vs uncertainty and correctness | `xai_grud.py`, `multi_seed_experiment.py` | `results/xai/hypothesis.json`, `multiseed_summary.json` |
 | Fig. S1 Missingness per variable | `make_figures_v24.py` | `results/figures/figS_missingness_v2.4.png` |
 | Fig. S2 LightGBM missingness robustness | `missingness_robustness.py` | `results/figures/ext_s7_missingness_robustness.png` |
-| Fig. S3 ROC and PR curves | `make_figures.py` | `results/figures/fig2_roc_pr.png` |
-| Fig. S4 Calibration and decision curve | `clinical_metrics.py` | `results/figures/Fig_3_calibration_dca.png` |
+| Fig. S3 Precision-recall curve | `make_figures_v26.py` | `results/figures/figS_pr_v2.6.pdf` |
+| Fig. S4 Decision curve | `make_figures_v26.py` | `results/figures/figS_dca_v2.6.pdf` |
 | Fig. S5 Confusion matrices | `confusion_consistent.py` | `results/figures/fig10_confusion_matrices_consistent.png` |
-| Fig. S6 Agreement matrix | `make_figure_main_v24.py` | `results/figures/figS_agreement_matrix_v2.4.png` |
-| Fig. S7 Sanity vs faithfulness map | `make_paradox_figure_v23.py` | `results/figures/fig9_sanity_faithfulness_map_v2.3.png` |
+| Fig. S6 Sanity vs faithfulness map | `make_paradox_figure_v23.py` | `results/figures/fig9_sanity_faithfulness_map_v2.3.png` |
 | Table S8 Valid ranges and units of the 22 variables | `variable_summary_v24.py` | `results/xai/variable_summary.json` |
 | Algorithm S1 Cohort and per-seed protocol | written by hand | |
 
-This table is for paper v2.5 (HISS). **Fig. 1 and Fig. 3 are Visio diagrams; all other figures come from scripts.** The fonts of Fig. 1 are fixed by hand, and the counts in Fig. 3 match the cohort counts of `make_figures_v25b.py`. **Check (5 Nov 2026):** every other image used by the paper and the Supplement was compared with the output file above by SHA-256, and all are identical (including `Fig_3_calibration_dca.png` and `fig10_confusion_matrices_consistent.png`, which the paper folder stores as `Fig_3.png` and `fig10_confusion_matrices.png`).
+This table is for paper v2.6 (HISS). **Fig. 1 and Fig. 3 are Visio diagrams; all other figures come from scripts.** The fonts of Fig. 1 are fixed by hand, and the counts in Fig. 3 match the cohort counts of `make_figures_v25b.py`. **Check (12 Nov 2026):** every other image used by the paper and the Supplement was compared with the output file above by SHA-256, and all are identical (including `fig10_confusion_matrices_consistent.png`, which the paper folder stores as `fig10_confusion_matrices.png`). `make_figures_v26.py` writes byte-identical PNG and PDF files on every run.
 
 ---
 
@@ -268,9 +271,9 @@ This table is for paper v2.5 (HISS). **Fig. 1 and Fig. 3 are Visio diagrams; all
   author       = {Jafari Barani, Milad and Espa{\~n}a-Lopera, Juan C. and Garc{\'i}a-D{\'i}az, Vicente and N{\'u}{\~n}ez-Valdez, Edward Rolando},
   title        = {oasis3\_prognosis: analysis code of the {TriAx} paper},
   howpublished = {Zenodo},
-  note         = {Version v2.5-hiss},
+  note         = {Version v2.6-hiss},
   year         = {2026},
-  doi          = {10.5281/zenodo.23975369}
+  doi          = {10.5281/zenodo.23975368}
 }
 ```
 
