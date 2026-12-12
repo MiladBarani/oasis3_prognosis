@@ -264,7 +264,7 @@ This table is for paper v2.6 (HISS). **Fig. 1 and Fig. 3 are Visio diagrams; all
   title   = {{TriAx}: A Three-Axis Explanation Audit Showing that Agreement Does Not Certify Trust in Dementia Prognosis},
   author  = {Jafari Barani, Milad and Espa{\~n}a-Lopera, Juan C. and Garc{\'i}a-D{\'i}az, Vicente and N{\'u}{\~n}ez-Valdez, Edward Rolando},
   year    = {2026},
-  note    = {Manuscript prepared for Health Information Science and Systems}
+  note    = {Manuscript under submission}
 }
 
 @misc{jafaribarani2026code,
