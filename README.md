@@ -79,7 +79,7 @@ The figure scripts of v2.4 to v2.6 never overwrite an existing output; delete th
 
 ## Data
 
-The code uses the OASIS-3 longitudinal cohort. **No data is shipped with this repository.** OASIS-3 is released under a Data Use Agreement and cannot be redistributed. Request access at [oasis-brains.org](https://www.oasis-brains.org/).
+The raw data are third-party data. They belong to the Open Access Series of Imaging Studies (OASIS), and this study used the OASIS-3 release (LaMontagne et al., 2019, [doi:10.1101/2019.12.13.19014902](https://doi.org/10.1101/2019.12.13.19014902)). The OASIS-3 data are available to any researcher from OASIS ([oasis-brains.org](https://www.oasis-brains.org/)) after registration and acceptance of the OASIS data use terms. We share no participant-level data; the released code rebuilds the analysis dataset from the OASIS-3 files. We accessed the data through the same procedure.
 
 Place these files before running:
 
