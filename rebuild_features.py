@@ -9,7 +9,7 @@ backbone of the CDR visits). All its features were reproduced from the raw forms
 In version v2.1 the source was integrated_data.csv (exact-day matching).
 
 Rules:
-  - Rows without a CDR label are removed (one broken row: OAS30753, day −39520, negative age).
+  - Rows without a CDR label are removed (one broken row with a negative age).
   - MMSE : rename of Memory_Score (equal to the MMSE of form B4).
   - FAQ  : from the same B7 record that the drop-in selected in the ±60-day window; valid items 0..3,
            if at least FAQ_MIN_VALID items are valid, FAQ = mean × 10 (prorating), otherwise NaN.
