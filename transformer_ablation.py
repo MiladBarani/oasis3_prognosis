@@ -2,24 +2,24 @@
 Release v2.2 (2026-10-17) | this file last changed in v2.1
 transformer_ablation.py — File 4/N
 ==================================================================
-مدل ablation: یک Transformer کوچک برای «پیشرفت به دمانس».
+Ablation model: a small Transformer for "progression to dementia".
 
-نقش این فایل در مقاله:
-  این مدل عمداً «استاندارد» است — برخلاف GRU-D، زمانِ نامنظم را مدل
-  نمی‌کند و گمشدگی را با imputation پر می‌کند. هدف نشان دادن این است
-  که یک مدل attentionِ بزرگ‌تر هم سقف baseline را نمی‌شکند. اگر این
-  هم نبازد، روایت «پیچیدگیِ بیشتر روی این داده کمک نکرد» کامل می‌شود.
+Role of this file in the paper:
+  This model is "standard" on purpose: unlike GRU-D, it does not model irregular
+  time, and it fills missingness with imputation. The aim is to show
+  that a larger attention model also does not break the baseline ceiling. If this one
+  also does not lose, the story "more complexity did not help on these data" is complete.
 
-تفاوت کلیدی با GRU-D:
-  - ورودی = مقادیرِ impute‌شدهٔ بدون‌نشتی (LeakFreeImputerScaler از فایل ۱)
-  - positional embedding یادگرفته‌شده روی گام‌های زمانی (نه فاصلهٔ واقعی)
-  - attention با ماسکِ گام‌های padding
-  - pooling میانگینِ ماسک‌دار
+Key differences from GRU-D:
+  - input = leakage-free imputed values (LeakFreeImputerScaler from file 1)
+  - learned positional embedding over the time steps (not the real time gap)
+  - attention with a mask on the padding steps
+  - masked mean pooling
 
-بدون‌نشتی: imputation و scaling فقط روی train (داخل LeakFreeImputerScaler).
-ارزیابی: همان CV + test + bootstrap که برای GRU-D استفاده شد.
+Leakage-free: imputation and scaling only on train (inside LeakFreeImputerScaler).
+Evaluation: the same CV + test + bootstrap that was used for GRU-D.
 
-این فایل از فایل‌های ۱ و ۲ استفاده می‌کند و باید کنارشان باشد.
+This file uses files 1 and 2 and must be next to them.
 """
 
 from __future__ import annotations
@@ -44,8 +44,8 @@ RESULTS_DIR = "results"
 
 
 def set_seeds(seed: int = RANDOM_STATE):
-    # [v2] کنترل کامل بذر در Keras 3 (random پایتون + numpy + tf)؛ قبلاً با همان seed
-    # نتایج متفاوت (تا ~0.07 در متریک‌ها) به دست می‌آمد.
+    # [v2] Full seed control in Keras 3 (Python random + numpy + tf); before, the same seed
+    # gave different results (up to ~0.07 in the metrics).
     keras.utils.set_random_seed(seed)
     try:
         tf.config.experimental.enable_op_determinism()
@@ -54,12 +54,12 @@ def set_seeds(seed: int = RANDOM_STATE):
 
 
 # ==================================================================
-# لایه‌های کمکیِ ماسک‌دار (به‌جای Lambda، برای پایداری)
+# Masked helper layers (instead of Lambda, for stability)
 # ==================================================================
 
 @keras.saving.register_keras_serializable(package="tfm")
 class MaskedAveragePooling(layers.Layer):
-    """میانگین روی گام‌های معتبر (padding نادیده)."""
+    """Mean over the valid steps (padding ignored)."""
     def call(self, inputs):
         x, step_mask = inputs
         m = keras.ops.cast(step_mask, x.dtype)
@@ -87,7 +87,7 @@ class AddPositionalEmbedding(layers.Layer):
 
 
 # ==================================================================
-# مدل
+# Model
 # ==================================================================
 
 def build_model(T: int, F: int, d_model: int = 32, heads: int = 2,
@@ -98,7 +98,7 @@ def build_model(T: int, F: int, d_model: int = 32, heads: int = 2,
     h = layers.Dense(d_model)(x_in)
     h = AddPositionalEmbedding(T, d_model)(h)
 
-    # ماسک attention: کلیدهای padding حذف شوند → (N,1,T) با broadcast
+    # Attention mask: padding keys are removed → (N,1,T) with broadcast
     attn_mask = keras.ops.expand_dims(keras.ops.cast(m_in, "bool"), axis=1)
 
     for _ in range(n_blocks):
@@ -145,7 +145,7 @@ def train_one(Xtr, Mtr, ytr, T, F, seed=RANDOM_STATE, max_epochs=120) -> keras.M
 
 
 # ==================================================================
-# اجرا
+# Run
 # ==================================================================
 
 def run(csv_path: str, n_folds: int = 5):
@@ -156,24 +156,24 @@ def run(csv_path: str, n_folds: int = 5):
     tr, te = patient_level_split(ds, test_size=0.3, random_state=RANDOM_STATE)
     T, F = tr.values.shape[1], tr.values.shape[2]
 
-    # imputation + scaling بدون‌نشتی (فقط روی train)
+    # Leakage-free imputation + scaling (only on train)
     imp = LeakFreeImputerScaler().fit(tr.values, tr.mask)
     Xtr = imp.transform(tr.values, tr.mask)
     Xte = imp.transform(te.values, te.mask)
-    # ماسک گام (هر گامی که حداقل یک ویژگی مشاهده‌شده دارد)
+    # Step mask (every step that has at least one observed feature)
     Mtr = (tr.mask.sum(axis=2) > 0).astype(np.float32)
     Mte = (te.mask.sum(axis=2) > 0).astype(np.float32)
     ytr, yte = tr.y, te.y
 
-    print(f"\n  ورودی Transformer: X={Xtr.shape} (impute‌شدهٔ بدون‌نشتی), "
+    print(f"\n  Transformer input: X={Xtr.shape} (leakage-free imputed), "
           f"step_mask={Mtr.shape}")
 
     # ── CV ──
-    print(f"\n── Stratified {n_folds}-Fold روی train (Transformer) ──")
+    print(f"\n── Stratified {n_folds}-Fold on train (Transformer) ──")
     skf = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=RANDOM_STATE)
     fold_metrics = []
     for k, (tri, vai) in enumerate(skf.split(Xtr, ytr), 1):
-        # [v2] imputer/scaler فقط روی بخش train همین fold (fold-internal واقعی)
+        # [v2] imputer/scaler only on the train part of this fold (truly fold-internal)
         f_imp = LeakFreeImputerScaler().fit(tr.values[tri], tr.mask[tri])
         Xf_tr = f_imp.transform(tr.values[tri], tr.mask[tri])
         Xf_va = f_imp.transform(tr.values[vai], tr.mask[vai])
@@ -188,12 +188,12 @@ def run(csv_path: str, n_folds: int = 5):
     dfm = pd.DataFrame(fold_metrics)
     cv = {f"{c}_mean": float(dfm[c].mean()) for c in dfm.columns}
     cv.update({f"{c}_std": float(dfm[c].std()) for c in dfm.columns})
-    print("  میانگین CV:")
+    print("  CV mean:")
     for c in ["roc_auc", "pr_auc", "balanced_accuracy", "sensitivity", "specificity"]:
         print(f"    {c:18s}: {cv[c+'_mean']:.3f} ± {cv[c+'_std']:.3f}")
 
     # ── test ──
-    print("\n── ارزیابی نهایی روی test ──")
+    print("\n── Final evaluation on test ──")
     final = train_one(Xtr, Mtr, ytr, T, F, seed=RANDOM_STATE)
     prob_te = final.predict([Xte, Mte], verbose=0).ravel()
     test_m = binary_metrics(yte, prob_te)
@@ -204,8 +204,8 @@ def run(csv_path: str, n_folds: int = 5):
     for c in ["balanced_accuracy", "f1", "mcc", "sensitivity", "specificity"]:
         print(f"    {c:18s}: {test_m[c]:.3f}")
 
-    # [v2] مدل و احتمال‌های test ذخیره می‌شوند تا confusion_consistent.py و شکل‌ها از
-    # همین اجرا استفاده کنند (قبلاً یک آموزشِ جداگانه اعداد مقاله را می‌ساخت).
+    # [v2] The model and the test probabilities are saved so that confusion_consistent.py and the figures use
+    # this same run (before, a separate training run produced the paper numbers).
     art = os.path.join(RESULTS_DIR, "artifacts")
     os.makedirs(art, exist_ok=True)
     final.save(os.path.join(art, "transformer_model.keras"))
@@ -217,7 +217,7 @@ def run(csv_path: str, n_folds: int = 5):
     with open(os.path.join(RESULTS_DIR, "transformer_results.json"), "w",
               encoding="utf-8") as f:
         json.dump(out, f, indent=2, ensure_ascii=False)
-    print(f"\n  ✅ ذخیره شد: {RESULTS_DIR}/transformer_results.json")
+    print(f"\n  ✅ Saved: {RESULTS_DIR}/transformer_results.json")
     return out
 
 

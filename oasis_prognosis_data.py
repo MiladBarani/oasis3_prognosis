@@ -2,34 +2,34 @@
 Release v2.2 (2026-10-17) | this file last changed in v2.1
 oasis_prognosis_data.py — File 1/N
 ==================================================================
-ماژول دادهٔ بدون‌نشتی برای مسئلهٔ «پیش‌بینی پیشرفت به دمانس» روی OASIS-3.
+Leakage-free data module for the "prediction of progression to dementia" problem on OASIS-3.
 
-این ماژول جایگزین oasis3_loader.py می‌شود و سه مشکل را هم‌زمان حل می‌کند:
-  - نشتی imputation  → هیچ آماره‌ای روی کل داده حساب نمی‌شود.
-  - گمشدگی شدید      → mask و time-delta برای GRU-D تولید می‌شود؛
-                       imputation فقط داخل fold و فقط با آماره‌های train.
-  - چارچوب مفهومی    → برچسب prognosis (آینده)، نه classification هم‌زمان.
+This module replaces oasis3_loader.py and solves three problems at the same time:
+  - imputation leakage   → no statistic is computed on the whole data set.
+  - severe missingness   → mask and time-delta are produced for GRU-D;
+                           imputation only inside the fold and only with train statistics.
+  - conceptual framework → prognosis label (future), not concurrent classification.
 
-تعریف outcome (دودویی) — همان طرح تأییدشده:
-  جامعه : بیمارانی که در ابتدا دمانس نیستند (Label != 2 در شروع).
-  مثبت  : در طول follow-up به دمانس می‌رسند (Label == 2).
-          ورودی = فقط ویزیت‌های «قبل از» اولین ویزیت دمانس.
-  منفی  : هرگز به دمانس نمی‌رسند، مشروط به حداقل NEG_MIN_FU_YEARS سال پیگیری.
+Outcome definition (binary), the approved design:
+  Population: patients without dementia at the start (Label != 2 at the start).
+  Positive  : reach dementia during follow-up (Label == 2).
+              Input = only the visits "before" the first dementia visit.
+  Negative  : never reach dementia, with at least NEG_MIN_FU_YEARS years of follow-up.
 
-خروجی اصلی: یک شیء PrognosisDataset که شامل تنسورهای زیر است
-  values : (N, T, F)  مقادیر خام — np.nan در جاهای گمشده، 0 در padding
-  mask   : (N, T, F)  1 اگر مقدار مشاهده‌شده، 0 اگر گمشده/padding   (برای GRU-D)
-  delta  : (N, T, F)  زمان (روز) از آخرین مشاهدهٔ همان ویژگی          (برای GRU-D)
-  seqlen : (N,)       تعداد ویزیت‌های معتبر هر بیمار
-  y      : (N,)       0 = پایدار، 1 = پیشرفت به دمانس
-  pid    : (N,)       شناسهٔ بیمار
+Main output: a PrognosisDataset object that holds the following tensors
+  values : (N, T, F)  raw values: np.nan where missing, 0 in padding
+  mask   : (N, T, F)  1 if the value is observed, 0 if missing/padding   (for GRU-D)
+  delta  : (N, T, F)  time (days) since the last observation of the same feature   (for GRU-D)
+  seqlen : (N,)       number of valid visits of each patient
+  y      : (N,)       0 = stable, 1 = progression to dementia
+  pid    : (N,)       patient identifier
 
-نکتهٔ مهم دربارهٔ leakage:
-  این ماژول هیچ imputation/scaling سراسری انجام نمی‌دهد.
-  برای مدل‌هایی که ورودی عددیِ کامل می‌خواهند (BiLSTM/Transformer)،
-  از کلاس LeakFreeImputerScaler استفاده کنید که فقط روی train fit می‌شود.
-  GRU-D اصلاً imputation نمی‌خواهد (از mask+delta استفاده می‌کند).
-  LightGBM هم NaN را بومی هندل می‌کند.
+Important note about leakage:
+  This module does no global imputation/scaling.
+  For models that need a complete numeric input (BiLSTM/Transformer),
+  use the LeakFreeImputerScaler class, which is fit only on train.
+  GRU-D needs no imputation at all (it uses mask+delta).
+  LightGBM also handles NaN natively.
 """
 
 from __future__ import annotations
@@ -42,11 +42,11 @@ import numpy as np
 import pandas as pd
 
 # ==================================================================
-# پیکربندی — همه‌چیز اینجا قابل تغییر است
+# Configuration: everything can be changed here
 # ==================================================================
 
-# ستون‌های ویژگی (۲۲ ویژگی؛ CDRTOT/CDRSUM/Label/ID حذف شده‌اند).
-# PARKSIGN (۹۸٪ گمشده) از ابتدا حذف است.
+# Feature columns (22 features; CDRTOT/CDRSUM/Label/ID are removed).
+# PARKSIGN (98% missing) is removed from the start.
 FEATURE_COLS: List[str] = [
     "MMSE", "LOGIMEM", "ANIMALS", "VEG", "digfor", "digback",
     "GDS_Total", "NPI_Apathy", "BEAPATHY", "GAITDIS", "FAQ_Score",
@@ -56,18 +56,18 @@ FEATURE_COLS: List[str] = [
 
 ID_COL = "OASISID"
 TIME_COL = "days_to_visit"
-LABEL_COL = "Label"            # 0=Normal, 1=MCI, 2=Dementia (مشتق از CDRTOT)
+LABEL_COL = "Label"            # 0=Normal, 1=MCI, 2=Dementia (derived from CDRTOT)
 DEMENTIA_LABEL = 2
 
 SENTINEL_VALUES = [999, 999.0]
 
-# [v2] پاک‌سازی بر اساس بازهٔ معتبر هر ویژگی.
-# در نسخهٔ قبل فقط 999 حذف می‌شد و کدهای «نامعلوم/ارزیابی‌نشده» NACC/UDS
-# (9 در آیتم‌های دودویی، 88.8/99/9999 در قد، 888 در وزن/فشار خون، و مقادیر غیرممکن)
-# به‌عنوان مقدار واقعی با mask=1 وارد مدل می‌شدند.
-# [v2.1] FAQ و GDS دیگر از CSV یکپارچه خوانده نمی‌شوند؛ rebuild_features.py آن‌ها را از
-# فرم‌های آیتمی UDS (B7 و B6) بازسازی می‌کند و Memory_Score را به MMSE تغییر نام می‌دهد.
-# بازه‌های زیر فقط محافظ‌اند.
+# [v2] Cleaning based on the valid range of each feature.
+# In the earlier version only 999 was removed, and the NACC/UDS "unknown/not assessed" codes
+# (9 in binary items, 88.8/99/9999 in height, 888 in weight/blood pressure, and impossible values)
+# entered the model as real values with mask=1.
+# [v2.1] FAQ and GDS are no longer read from the integrated CSV; rebuild_features.py rebuilds them from
+# the UDS item-level forms (B7 and B6) and renames Memory_Score to MMSE.
+# The ranges below are only a safeguard.
 BINARY_COLS = ["NPI_Apathy", "BEAPATHY", "GAITDIS", "MOMDEM", "DADDEM"]
 VALID_RANGES: Dict[str, Tuple[float, float]] = {
     "MMSE": (0, 30),
@@ -81,45 +81,45 @@ VALID_RANGES: Dict[str, Tuple[float, float]] = {
     "Education": (0, 30),
     "Age": (18, 110),
     "SES": (1, 5),
-    "HEIGHT": (48, 84),          # اینچ
-    "WEIGHT": (70, 400),         # پوند
+    "HEIGHT": (48, 84),          # inches
+    "WEIGHT": (70, 400),         # pounds
     "BPSYS": (60, 260),
     "BPDIAS": (30, 150),
 }
 
-# پارامترهای تعریف مسئله
-MAX_VISITS = 20               # حداکثر طول توالی (آخرین ویزیت‌ها نگه داشته می‌شوند)
-MIN_INPUT_VISITS = 2          # حداقل ویزیت ورودی لازم
-NEG_MIN_FU_YEARS = 3.0        # منفی‌ها باید حداقل این مدت بدون پیشرفت دنبال شده باشند
+# Problem-definition parameters
+MAX_VISITS = 20               # maximum sequence length (the last visits are kept)
+MIN_INPUT_VISITS = 2          # minimum number of input visits needed
+NEG_MIN_FU_YEARS = 3.0        # negatives must be followed for at least this long without progression
 DAYS_PER_YEAR = 365.25
 
-# [v2] حالت تعریف برچسب (از طریق متغیر محیطی OASIS_LABEL_MODE):
-#   "paper"    : طرح مقاله — مثبت: همهٔ ویزیت‌های قبل از اولین دمانس؛
-#                منفی: همهٔ ویزیت‌ها (پیگیری ≥ ۳ سال داخل پنجرهٔ ورودی است).
-#   "landmark" : طرح با افق پیش‌بینی واقعی —
-#                منفی: ورودی = ویزیت‌های تا (آخرین ویزیت − NEG_MIN_FU_YEARS)،
-#                      یعنی ≥ ۳ سال پیگیری بدون دمانس «بعد از» پنجرهٔ ورودی؛
-#                مثبت: ورودی = ویزیت‌های حداقل POS_MIN_GAP_YEARS قبل از اولین دمانس.
+# [v2] Label-definition mode (through the environment variable OASIS_LABEL_MODE):
+#   "paper"    : paper design: positive: all visits before the first dementia;
+#                negative: all visits (follow-up ≥ 3 years is inside the input window).
+#   "landmark" : design with a real prediction horizon:
+#                negative: input = visits up to (last visit − NEG_MIN_FU_YEARS),
+#                      that is, ≥ 3 years of dementia-free follow-up "after" the input window;
+#                positive: input = visits at least POS_MIN_GAP_YEARS before the first dementia.
 import os
 LABEL_MODE = os.environ.get("OASIS_LABEL_MODE", "paper").strip().lower()
-assert LABEL_MODE in ("paper", "landmark"), f"OASIS_LABEL_MODE نامعتبر: {LABEL_MODE}"
+assert LABEL_MODE in ("paper", "landmark"), f"Invalid OASIS_LABEL_MODE: {LABEL_MODE}"
 POS_MIN_GAP_YEARS = float(os.environ.get("OASIS_POS_MIN_GAP_YEARS", "1.0"))
 
 
 # ==================================================================
-# ساختار خروجی
+# Output structure
 # ==================================================================
 
 @dataclass
 class PrognosisDataset:
-    values: np.ndarray          # (N, T, F) خام، nan در گمشده، 0 در padding
-    mask: np.ndarray            # (N, T, F) 1=مشاهده‌شده
-    delta: np.ndarray           # (N, T, F) روز از آخرین مشاهده
+    values: np.ndarray          # (N, T, F) raw, nan where missing, 0 in padding
+    mask: np.ndarray            # (N, T, F) 1=observed
+    delta: np.ndarray           # (N, T, F) days since the last observation
     seqlen: np.ndarray          # (N,)
     y: np.ndarray               # (N,)
     pid: np.ndarray             # (N,)
     feature_names: List[str] = field(default_factory=lambda: list(FEATURE_COLS))
-    # [v2] زمان هر ویزیت (سال از اولین ویزیتِ پنجره)، 0 در padding — برای slope نرمال‌شده با زمان
+    # [v2] Time of each visit (years from the first visit of the window), 0 in padding; for the time-normalized slope
     t_years: Optional[np.ndarray] = None   # (N, T)
 
     def __len__(self) -> int:
@@ -142,11 +142,11 @@ class PrognosisDataset:
 
 
 # ==================================================================
-# بارگذاری و پاک‌سازی اولیه
+# Loading and initial cleaning
 # ==================================================================
 
 def _encode_apoe(val) -> float:
-    # [v2] ژنوتیپ گمشده/ناشناخته → NaN (قبلاً −1 با mask=1 بود)
+    # [v2] Missing/unknown genotype → NaN (before, it was −1 with mask=1)
     if pd.isna(val):
         return np.nan
     code = int(val)
@@ -160,7 +160,7 @@ def _encode_apoe(val) -> float:
 
 
 def clean_values(df: pd.DataFrame, verbose: bool = False) -> pd.DataFrame:
-    """[v2] کدهای sentinel و مقادیر خارج از بازه → NaN."""
+    """[v2] Sentinel codes and out-of-range values → NaN."""
     report = {}
     for c in BINARY_COLS:
         if c in df.columns:
@@ -173,13 +173,13 @@ def clean_values(df: pd.DataFrame, verbose: bool = False) -> pd.DataFrame:
             report[c] = int(bad.sum())
             df.loc[bad, c] = np.nan
     if verbose:
-        print("  [clean] مقادیر نامعتبر → NaN: " +
+        print("  [clean] invalid values → NaN: " +
               ", ".join(f"{k}={v}" for k, v in report.items() if v))
     return df
 
 
 def load_raw(csv_path: str, verbose: bool = False) -> pd.DataFrame:
-    """خواندن CSV و پاک‌سازی اولیه — بدون هیچ imputation."""
+    """Read the CSV and do the initial cleaning, without any imputation."""
     df = pd.read_csv(csv_path, low_memory=False)
     df.columns = df.columns.str.strip()
 
@@ -188,7 +188,7 @@ def load_raw(csv_path: str, verbose: bool = False) -> pd.DataFrame:
     df[num_cols] = df[num_cols].replace(SENTINEL_VALUES, np.nan)
     df = clean_values(df, verbose=verbose)
 
-    # encode دموگرافیک‌ها
+    # Encode the demographics
     if "APOE_risk" in df.columns:
         df["APOE_risk"] = df["APOE_risk"].apply(_encode_apoe)
     if "Gender" in df.columns:
@@ -199,18 +199,18 @@ def load_raw(csv_path: str, verbose: bool = False) -> pd.DataFrame:
 
 
 # ==================================================================
-# ساخت برچسب prognosis و انتخاب ویزیت‌های ورودی
+# Build the prognosis label and select the input visits
 # ==================================================================
 
 def _label_and_window(patient_df: pd.DataFrame) -> Optional[Tuple[int, pd.DataFrame]]:
     """
-    خروجی: (y, input_visits_df) یا None اگر بیمار واجد شرایط نباشد.
+    Output: (y, input_visits_df), or None if the patient is not eligible.
 
-    منطق:
-      - اگر بیمار از ابتدا دمانس است → خارج (None).
-      - اگر به دمانس می‌رسد → y=1، ورودی = ویزیت‌های قبل از اولین دمانس.
-      - اگر هرگز نمی‌رسد و follow-up کافی دارد → y=0، ورودی = همهٔ ویزیت‌ها.
-      - در غیر این صورت → None.
+    Logic:
+      - If the patient has dementia from the start → excluded (None).
+      - If the patient reaches dementia → y=1, input = visits before the first dementia.
+      - If the patient never reaches it and has enough follow-up → y=0, input = all visits.
+      - Otherwise → None.
     """
     labels = patient_df[LABEL_COL].values
     days = patient_df[TIME_COL].values
@@ -226,14 +226,14 @@ def _label_and_window(patient_df: pd.DataFrame) -> Optional[Tuple[int, pd.DataFr
             cutoff = days[first_dem] - POS_MIN_GAP_YEARS * DAYS_PER_YEAR
             window = patient_df.iloc[:first_dem][days[:first_dem] <= cutoff]
         else:
-            window = patient_df.iloc[:first_dem]          # قبل از اولین دمانس
+            window = patient_df.iloc[:first_dem]          # before the first dementia
         if len(window) >= MIN_INPUT_VISITS:
             return 1, window
         return None
     else:
         fu_years = (days[-1] - days[0]) / DAYS_PER_YEAR
         if LABEL_MODE == "landmark":
-            # ورودی فقط تا جایی که حداقل NEG_MIN_FU_YEARS پیگیری بعد از آن وجود دارد
+            # Input only up to the point after which at least NEG_MIN_FU_YEARS of follow-up exists
             cutoff = days[-1] - NEG_MIN_FU_YEARS * DAYS_PER_YEAR
             window = patient_df[days <= cutoff]
             if len(window) >= MIN_INPUT_VISITS:
@@ -245,33 +245,33 @@ def _label_and_window(patient_df: pd.DataFrame) -> Optional[Tuple[int, pd.DataFr
 
 
 # ==================================================================
-# ساخت تنسورهای values / mask / delta برای یک بیمار
+# Build the values / mask / delta tensors for one patient
 # ==================================================================
 
 def _build_patient_tensors(window: pd.DataFrame
                            ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, int, np.ndarray]:
     """
-    ساخت (values, mask, delta) برای ویزیت‌های یک بیمار، سپس pre-padding تا MAX_VISITS.
+    Build (values, mask, delta) for the visits of one patient, then pre-pad to MAX_VISITS.
 
-    delta طبق Che et al. 2018 (GRU-D):
+    delta as in Che et al. 2018 (GRU-D):
       delta[0]   = 0
-      delta[t]   = (s_t - s_{t-1})                        اگر ویژگی در t-1 مشاهده شده
-                 = (s_t - s_{t-1}) + delta[t-1]           اگر در t-1 گمشده بوده
+      delta[t]   = (s_t - s_{t-1})                        if the feature was observed at t-1
+                 = (s_t - s_{t-1}) + delta[t-1]           if it was missing at t-1
     """
-    vals = window[FEATURE_COLS].values.astype(np.float64)   # (v, F) با nan
+    vals = window[FEATURE_COLS].values.astype(np.float64)   # (v, F) with nan
     days = window[TIME_COL].values.astype(np.float64)       # (v,)
     v, F = vals.shape
 
-    mask = (~np.isnan(vals)).astype(np.float64)             # 1=مشاهده‌شده
+    mask = (~np.isnan(vals)).astype(np.float64)             # 1=observed
 
-    # محاسبهٔ delta روی ویزیت‌های واقعی
+    # Compute delta on the real visits
     delta = np.zeros((v, F), dtype=np.float64)
     for t in range(1, v):
         gap = days[t] - days[t - 1]
-        # اگر در گام قبلی مشاهده شده بود → فقط gap؛ وگرنه gap + delta قبلی
+        # If observed at the previous step → only the gap; otherwise gap + previous delta
         delta[t] = gap + np.where(mask[t - 1] == 0, delta[t - 1], 0.0)
 
-    # نگه‌داشتن آخرین MAX_VISITS ویزیت (جدیدترها مهم‌تر)
+    # Keep the last MAX_VISITS visits (newer visits matter more)
     t_years = (days - days[0]) / DAYS_PER_YEAR
     if v > MAX_VISITS:
         vals, mask, delta = vals[-MAX_VISITS:], mask[-MAX_VISITS:], delta[-MAX_VISITS:]
@@ -280,7 +280,7 @@ def _build_patient_tensors(window: pd.DataFrame
 
     seqlen = v
 
-    # pre-padding در ابتدا تا طول ثابت MAX_VISITS
+    # Pre-padding at the start up to the fixed length MAX_VISITS
     if v < MAX_VISITS:
         pad = MAX_VISITS - v
         vals = np.vstack([np.zeros((pad, F)), vals])
@@ -292,7 +292,7 @@ def _build_patient_tensors(window: pd.DataFrame
 
 
 # ==================================================================
-# تابع اصلی ساخت دیتاست
+# Main dataset-building function
 # ==================================================================
 
 def build_prognosis_dataset(csv_path: str, verbose: bool = True) -> PrognosisDataset:
@@ -313,7 +313,7 @@ def build_prognosis_dataset(csv_path: str, verbose: bool = True) -> PrognosisDat
 
         res = _label_and_window(pdf)
         if res is None:
-            # تفکیک دلیل رد شدن (فقط برای گزارش)
+            # Breakdown of the exclusion reason (for reporting only)
             if not np.isnan(pdf[LABEL_COL].values[0]) and pdf[LABEL_COL].values[0] >= DEMENTIA_LABEL:
                 n_baseline_dem += 1
             continue
@@ -329,11 +329,11 @@ def build_prognosis_dataset(csv_path: str, verbose: bool = True) -> PrognosisDat
         y_list.append(y)
         pid_list.append(pid)
 
-    # nan در padding را به 0 تبدیل می‌کنیم (mask=0 آنجا)؛ nan در ویزیت‌های واقعی باقی می‌ماند
+    # nan in padding is set to 0 (mask=0 there); nan in real visits stays
     values = np.array(values_list)
     mask = np.array(mask_list)
-    # در جای padding، values ممکن است 0 باشد و mask=0 — اوکی.
-    # در جای گمشدهٔ واقعی، values=nan و mask=0.
+    # In padding positions, values may be 0 and mask=0: OK.
+    # In real missing positions, values=nan and mask=0.
 
     ds = PrognosisDataset(
         values=values,
@@ -348,12 +348,12 @@ def build_prognosis_dataset(csv_path: str, verbose: bool = True) -> PrognosisDat
 
     if verbose:
         print("=" * 64)
-        print("ساخت دیتاست prognosis (پیشرفت به دمانس)")
+        print("Building the prognosis dataset (progression to dementia)")
         print("=" * 64)
-        print(f"  حالت برچسب (OASIS_LABEL_MODE): {LABEL_MODE}")
-        print(f"  کل بیماران در CSV          : {n_total}")
-        print(f"  حذف‌شده (در ابتدا دمانس)    : {n_baseline_dem}")
-        print(f"  حذف‌شده (ویزیت کم)          : {n_short}")
+        print(f"  Label mode (OASIS_LABEL_MODE): {LABEL_MODE}")
+        print(f"  All patients in the CSV          : {n_total}")
+        print(f"  Excluded (dementia at the start) : {n_baseline_dem}")
+        print(f"  Excluded (too few visits)        : {n_short}")
         print(f"  {ds.summary()}")
         print("=" * 64)
 
@@ -361,13 +361,13 @@ def build_prognosis_dataset(csv_path: str, verbose: bool = True) -> PrognosisDat
 
 
 # ==================================================================
-# split در سطح بیمار (stratified) — بدون هم‌پوشانی بیمار
+# Patient-level split (stratified): no patient overlap
 # ==================================================================
 
 def patient_level_split(ds: PrognosisDataset, test_size: float = 0.3,
                         random_state: int = 42
                         ) -> Tuple[PrognosisDataset, PrognosisDataset]:
-    """چون هر نمونه یک بیمار است، split معمولیِ stratified کافی است (بدون نشتی بیمار)."""
+    """Because each sample is one patient, an ordinary stratified split is enough (no patient leakage)."""
     from sklearn.model_selection import train_test_split
     idx = np.arange(len(ds))
     tr, te = train_test_split(idx, test_size=test_size, stratify=ds.y,
@@ -376,19 +376,19 @@ def patient_level_split(ds: PrognosisDataset, test_size: float = 0.3,
 
 
 # ==================================================================
-# پیش‌پردازشِ بدون‌نشتی برای مدل‌هایی که ورودی عددیِ کامل می‌خواهند
-# (BiLSTM, Transformer). GRU-D و LightGBM به این نیاز ندارند.
+# Leakage-free preprocessing for models that need a complete numeric input
+# (BiLSTM, Transformer). GRU-D and LightGBM do not need it.
 # ==================================================================
 
 class LeakFreeImputerScaler:
     """
-    imputation + scaling که فقط روی train fit می‌شود.
-      fit(train_values, train_mask) → میانگین هر ویژگی فقط از مقادیر مشاهده‌شدهٔ train
+    Imputation + scaling that is fit only on train.
+      fit(train_values, train_mask) → mean of each feature only from the observed train values
       transform():
-        ۱. forward-fill درون هر بیمار (فقط گذشته→حال، بدون نشتی زمانی)
-        ۲. پر کردن باقیمانده با میانگین train
-        ۳. استانداردسازی با (mean, std) از train
-      padding (mask=0 در ابتدای توالی) همیشه 0 می‌ماند.
+        1. forward-fill within each patient (only past→present, no temporal leakage)
+        2. fill the rest with the train mean
+        3. standardize with (mean, std) from train
+      Padding (mask=0 at the start of the sequence) always stays 0.
     """
 
     def __init__(self):
@@ -400,13 +400,13 @@ class LeakFreeImputerScaler:
         N, T, F = values.shape
         flat_v = values.reshape(-1, F)
         flat_m = mask.reshape(-1, F).astype(bool)
-        # میانگین فقط روی مقادیر واقعاً مشاهده‌شده
+        # Mean only over the truly observed values
         self.feat_mean_ = np.array([
             np.nanmean(flat_v[flat_m[:, f], f]) if flat_m[:, f].any() else 0.0
             for f in range(F)
         ])
-        # [v2] آماره‌های scaler فقط از مقادیر مشاهده‌شدهٔ train (مطابق بخش ۳.۳ مقاله)؛
-        # قبلاً روی مقادیر imputeشده (ffill + میانگین) حساب می‌شد.
+        # [v2] Scaler statistics only from the observed train values (as in paper section 3.3);
+        # before, they were computed on the imputed values (ffill + mean).
         self.scaler_mean_ = self.feat_mean_.copy()
         self.scaler_std_ = np.array([
             np.nanstd(flat_v[flat_m[:, f], f]) if flat_m[:, f].sum() > 1 else 1.0
@@ -415,22 +415,22 @@ class LeakFreeImputerScaler:
         return self
 
     def _impute(self, values: np.ndarray, mask: np.ndarray) -> np.ndarray:
-        """ffill درون‌بیمار + پر کردن با میانگین train. padding صفر می‌ماند."""
+        """Within-patient ffill + fill with the train mean. Padding stays zero."""
         N, T, F = values.shape
         out = values.copy()
         for i in range(N):
             last = np.full(F, np.nan)
             for t in range(T):
                 if mask[i, t].sum() == 0 and np.all(np.nan_to_num(values[i, t]) == 0):
-                    continue  # احتمالاً padding — دست نزن
+                    continue  # probably padding: do not touch
                 row = out[i, t]
                 observed = mask[i, t].astype(bool)
-                # ffill: جاهای گمشده را از آخرین مقدار معتبر پر کن
+                # ffill: fill the missing positions from the last valid value
                 row = np.where(observed, row, last)
                 out[i, t] = row
-                # به‌روزرسانی last فقط با مقادیر مشاهده‌شده
+                # Update last only with observed values
                 last = np.where(observed, values[i, t], last)
-        # هر nan باقیمانده → میانگین train
+        # Every remaining nan → train mean
         nan_mask = np.isnan(out)
         if nan_mask.any():
             fill = np.broadcast_to(self.feat_mean_, out.shape)
@@ -438,10 +438,10 @@ class LeakFreeImputerScaler:
         return out
 
     def transform(self, values: np.ndarray, mask: np.ndarray) -> np.ndarray:
-        assert self.feat_mean_ is not None, "ابتدا fit کنید."
+        assert self.feat_mean_ is not None, "Call fit first."
         imputed = self._impute(values, mask)
         scaled = (imputed - self.scaler_mean_) / self.scaler_std_
-        # padding را صفر نگه دار (جاهایی که کل timestep mask=0 است)
+        # Keep padding at zero (positions where the whole timestep has mask=0)
         pad = (mask.sum(axis=2, keepdims=True) == 0)
         scaled = np.where(pad, 0.0, scaled)
         return scaled.astype(np.float32)
@@ -451,7 +451,7 @@ class LeakFreeImputerScaler:
 
 
 # ==================================================================
-# تست سریع روی داده واقعی
+# Quick test on real data
 # ==================================================================
 
 if __name__ == "__main__":
@@ -462,15 +462,15 @@ if __name__ == "__main__":
     tr, te = patient_level_split(ds, test_size=0.3, random_state=42)
     print(f"\nTrain: {tr.summary()}")
     print(f"Test : {te.summary()}")
-    print(f"هم‌پوشانی بیمار train/test: "
+    print(f"Train/test patient overlap: "
           f"{len(set(tr.pid) & set(te.pid))}")
 
-    # تست LeakFreeImputerScaler (فقط روی train fit)
+    # Test of LeakFreeImputerScaler (fit only on train)
     imp = LeakFreeImputerScaler().fit(tr.values, tr.mask)
     Xtr = imp.transform(tr.values, tr.mask)
     Xte = imp.transform(te.values, te.mask)
-    print(f"\nبعد از impute+scale بدون‌نشتی:")
+    print(f"\nAfter leakage-free impute+scale:")
     print(f"  X_train: {Xtr.shape}  nan={np.isnan(Xtr).sum()}  "
           f"mean≈{Xtr[tr.mask.sum(2) > 0].mean():.3f}")
     print(f"  X_test : {Xte.shape}  nan={np.isnan(Xte).sum()}")
-    print(f"  میانگین/انحراف از train حساب شده (نه test) → بدون نشتی ✅")
+    print(f"  Mean/SD computed from train (not test) → no leakage ✅")

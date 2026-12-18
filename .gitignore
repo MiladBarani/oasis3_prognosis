@@ -1,17 +1,17 @@
-# محیط مجازی — هرگز آپلود نشود
+# Virtual environment: never upload
 oasis3/
 *.venv/
 venv/
 
-# کش پایتون
+# Python cache
 __pycache__/
 *.pyc
 
-# نتایج و خروجی‌ها (سنگین‌اند؛ با اجرای کد بازتولید می‌شوند)
+# Results and outputs (large; the code reproduces them)
 results/
 results_*/
 
-# تصاویر و خروجی‌ها
+# Images and outputs
 *.png
 *.jpg
 *.jpeg
@@ -23,12 +23,12 @@ results_*/
 *.npy
 *.npz
 
-# داده — اگر مجوز انتشار نداری، این را نگه دار
+# Data: keep this rule unless you have permission to share the data
 data/
 *.csv
 
-# فایل‌های سیستمی
+# System files
 .DS_Store
 Thumbs.db
-# لاگ اجرا
+# Run logs
 run_v*/

@@ -2,33 +2,33 @@
 Release v2.2 (2026-10-17) | this file last changed in v2.1
 grud_model.py — File 3/N
 ==================================================================
-مدل اصلیِ عمیق: GRU-D (Che et al., 2018) برای «پیشرفت به دمانس».
+Main deep model: GRU-D (Che et al., 2018) for "progression to dementia".
 
-چرا GRU-D و نه LSTM ساده:
-  GRU-D سه چیزِ این داده را مستقیم در معماری مدل می‌کند:
-    - گمشدگی (mask)               → بدون imputationِ ساختگی
-    - فاصلهٔ زمانیِ نامنظم (delta)  → decay زمانی به سمت میانگین
-    - حافظهٔ زمانی                  → recurrence
-  هیچ‌کدام در BiLSTM استاندارد وجود ندارد.
+Why GRU-D and not a plain LSTM:
+  GRU-D puts three properties of these data directly into the model architecture:
+    - missingness (mask)               → no artificial imputation
+    - irregular time gaps (delta)      → time decay toward the mean
+    - temporal memory                  → recurrence
+  None of these exists in a standard BiLSTM.
 
-مکانیک هر گام (به‌صورت خلاصه):
-  [v2] پارامترهای decay با مقادیر کوچک مثبت مقداردهی می‌شوند (نسخهٔ قبل صفر بود و آموزش نمی‌دید).
-  γ_x = exp(-relu(w_dx·δ + b_dx))         decay ورودی (per-feature)
-  γ_h = exp(-relu(δ·W_dh + b_dh))         decay حالت پنهان
-  x_last = m·x + (1-m)·x_last_prev        آخرین مقدار مشاهده‌شده
-  x_hat  = m·x + (1-m)·(γ_x·x_last + (1-γ_x)·x_mean)   ورودیِ بازسازی‌شده
-  h_dec  = γ_h · h_prev                   حالت پنهانِ decay‌شده
-  سپس یک به‌روزرسانی GRU استاندارد با ورودی [x_hat, m].
+Mechanics of each step (in short):
+  [v2] The decay parameters are initialized with small positive values (the earlier version used zero and they did not train).
+  γ_x = exp(-relu(w_dx·δ + b_dx))         input decay (per-feature)
+  γ_h = exp(-relu(δ·W_dh + b_dh))         hidden-state decay
+  x_last = m·x + (1-m)·x_last_prev        last observed value
+  x_hat  = m·x + (1-m)·(γ_x·x_last + (1-γ_x)·x_mean)   reconstructed input
+  h_dec  = γ_h · h_prev                   decayed hidden state
+  Then a standard GRU update with the input [x_hat, m].
 
-نکات بدون‌نشتی:
-  - استانداردسازی (mean/std) فقط روی مقادیر *مشاهده‌شدهٔ train*.
-  - چون داده استاندارد می‌شود، x_mean (هدفِ decay) صفر است.
-  - δ به سال تبدیل می‌شود تا decay پایدار آموزش ببیند.
+Leakage notes:
+  - Standardization (mean/std) only on the *observed train* values.
+  - Because the data are standardized, x_mean (the decay target) is zero.
+  - δ is converted to years so that the decay trains stably.
 
-این فایل از:
-  - oasis_prognosis_data.py (فایل ۱) برای داده
-  - lgbm_baseline.py (فایل ۲) برای متریک‌ها و bootstrap
-استفاده می‌کند. هر سه باید کنار هم در ریشهٔ پروژه باشند.
+This file uses:
+  - oasis_prognosis_data.py (file 1) for the data
+  - lgbm_baseline.py (file 2) for the metrics and the bootstrap
+All three must be together in the project root.
 """
 
 from __future__ import annotations
@@ -53,9 +53,9 @@ DAYS_PER_YEAR = 365.25
 
 
 def set_seeds(seed: int = RANDOM_STATE):
-    # [v2] در Keras 3، initializerها و Dropout بذر خود را از ماژول random پایتون می‌گیرند؛
-    # np.random.seed + tf.random.set_seed آن را کنترل نمی‌کرد → اجراها تکرارپذیر نبودند.
-    # keras.utils.set_random_seed هر سه (random، numpy، tf/keras) را تنظیم می‌کند.
+    # [v2] In Keras 3, initializers and Dropout take their seed from the Python random module;
+    # np.random.seed + tf.random.set_seed did not control it → runs were not reproducible.
+    # keras.utils.set_random_seed sets all three (random, numpy, tf/keras).
     keras.utils.set_random_seed(seed)
     try:
         tf.config.experimental.enable_op_determinism()
@@ -64,12 +64,12 @@ def set_seeds(seed: int = RANDOM_STATE):
 
 
 # ==================================================================
-# استانداردسازیِ بدون‌نشتی روی مقادیر مشاهده‌شدهٔ train
+# Leakage-free standardization on the observed train values
 # ==================================================================
 
 def fit_obs_standardizer(values: np.ndarray, mask: np.ndarray
                          ) -> Tuple[np.ndarray, np.ndarray]:
-    """mean/std هر ویژگی فقط از سلول‌های mask==1 در train."""
+    """mean/std of each feature only from the mask==1 cells in train."""
     F = values.shape[2]
     flat_v = values.reshape(-1, F)
     flat_m = mask.reshape(-1, F).astype(bool)
@@ -84,17 +84,17 @@ def fit_obs_standardizer(values: np.ndarray, mask: np.ndarray
 
 
 def make_grud_inputs(values, mask, delta, mean, std) -> np.ndarray:
-    """ساخت تنسور (N,T,3F): [x_std_filled, mask, delta_years]."""
+    """Build the tensor (N,T,3F): [x_std_filled, mask, delta_years]."""
     x = (np.nan_to_num(values, nan=0.0) - mean) / std
-    x = x * mask                              # سلول‌های گمشده → 0
-    d = delta / DAYS_PER_YEAR                 # روز → سال
+    x = x * mask                              # missing cells → 0
+    d = delta / DAYS_PER_YEAR                 # days → years
     return np.concatenate([x.astype(np.float32),
                            mask.astype(np.float32),
                            d.astype(np.float32)], axis=-1)
 
 
 # ==================================================================
-# سلول GRU-D
+# GRU-D cell
 # ==================================================================
 
 @keras.saving.register_keras_serializable(package="grud")
@@ -119,10 +119,10 @@ class GRUDCell(layers.Layer):
         self.bz = self.add_weight((U,), "zeros", name="bz")
         self.br = self.add_weight((U,), "zeros", name="br")
         self.bh = self.add_weight((U,), "zeros", name="bh")
-        # پارامترهای decay
-        # [v2] مقداردهی اولیهٔ صفر داخل relu باعث می‌شد ورودی relu همیشه دقیقاً 0 باشد،
-        # گرادیان صفر شود و این پارامترها هرگز آموزش نبینند (γ≡1 → مدل = GRU ساده و δ بی‌اثر).
-        # وزن‌ها با مقادیر کوچک مثبت مقداردهی می‌شوند تا برای δ>0 پیش‌فعال‌سازی مثبت و گرادیان غیرصفر باشد.
+        # Decay parameters
+        # [v2] Zero initialization inside relu made the relu input always exactly 0,
+        # so the gradient was zero and these parameters never trained (γ≡1 → model = plain GRU and δ has no effect).
+        # The weights are initialized with small positive values, so that for δ>0 the pre-activation is positive and the gradient is non-zero.
         dec_init = keras.initializers.RandomUniform(0.01, 0.1)
         self.w_dx = self.add_weight((F,), dec_init, name="w_dx")
         self.b_dx = self.add_weight((F,), "zeros", name="b_dx")
@@ -141,7 +141,7 @@ class GRUDCell(layers.Layer):
         gamma_h = tf.exp(-tf.nn.relu(tf.matmul(d, self.W_dh) + self.b_dh))  # (b,U)
 
         x_last = m * x + (1.0 - m) * x_last_prev
-        # x_mean = 0 (داده استاندارد است) → decay به سمت صفر
+        # x_mean = 0 (the data are standardized) → decay toward zero
         x_hat = m * x + (1.0 - m) * (gamma_x * x_last)
 
         h_dec = gamma_h * h_prev
@@ -159,12 +159,12 @@ class GRUDCell(layers.Layer):
 
 
 # ==================================================================
-# ساخت مدل
+# Model construction
 # ==================================================================
 
 def build_model(T: int, F: int, units: int = 32, dropout: float = 0.3) -> keras.Model:
     inp = keras.Input(shape=(T, 3 * F))
-    x = layers.Masking(mask_value=0.0)(inp)        # گام‌های padding (تمام‌صفر) نادیده
+    x = layers.Masking(mask_value=0.0)(inp)        # padding steps (all zero) are ignored
     h = layers.RNN(GRUDCell(units, F))(x)
     h = layers.Dropout(dropout)(h)
     h = layers.Dense(16, activation="relu")(h)
@@ -185,10 +185,10 @@ def class_weights(y: np.ndarray) -> Dict[int, float]:
 
 def train_one(Xtr, ytr, T, F, units=32, dropout=0.3,
               max_epochs=120, seed=RANDOM_STATE, fixed_epochs=None) -> keras.Model:
-    """آموزش با early stopping روی یک inner-val کوچک.
+    """Training with early stopping on a small inner validation set.
 
-    [v2] fixed_epochs: اگر داده شود، بدون early stopping و روی کل داده آموزش می‌بیند
-    (برای تست label-permutation که باید تا حفظ‌کردن برچسب‌های تصادفی آموزش ببیند).
+    [v2] fixed_epochs: if given, training runs on all data without early stopping
+    (for the label-permutation test, which must train until it memorizes the random labels).
     """
     set_seeds(seed)
     model = build_model(T, F, units, dropout)
@@ -210,7 +210,7 @@ def train_one(Xtr, ytr, T, F, units=32, dropout=0.3,
 
 
 # ==================================================================
-# اجرا: CV روی train + ارزیابی نهایی روی test
+# Run: CV on train + final evaluation on test
 # ==================================================================
 
 def run(csv_path: str, units: int = 32, dropout: float = 0.3, n_folds: int = 5):
@@ -226,14 +226,14 @@ def run(csv_path: str, units: int = 32, dropout: float = 0.3, n_folds: int = 5):
     Xte = make_grud_inputs(te.values, te.mask, te.delta, mean, std)
     ytr, yte = tr.y, te.y
 
-    print(f"\n  ورودی GRU-D: {Xtr.shape}  (T={T}, F={F}, کانال‌ها=3F={3*F})")
+    print(f"\n  GRU-D input: {Xtr.shape}  (T={T}, F={F}, channels=3F={3*F})")
 
-    # ── CV روی train ──
-    print(f"\n── Stratified {n_folds}-Fold روی train (GRU-D) ──")
+    # ── CV on train ──
+    print(f"\n── Stratified {n_folds}-Fold on train (GRU-D) ──")
     skf = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=RANDOM_STATE)
     fold_metrics = []
     for k, (tri, vai) in enumerate(skf.split(Xtr, ytr), 1):
-        # [v2] پیش‌پردازش واقعاً fold-internal: standardizer فقط روی بخش train همین fold
+        # [v2] Truly fold-internal preprocessing: the standardizer is fit only on the train part of this fold
         f_mean, f_std = fit_obs_standardizer(tr.values[tri], tr.mask[tri])
         Xf_tr = make_grud_inputs(tr.values[tri], tr.mask[tri], tr.delta[tri], f_mean, f_std)
         Xf_va = make_grud_inputs(tr.values[vai], tr.mask[vai], tr.delta[vai], f_mean, f_std)
@@ -248,12 +248,12 @@ def run(csv_path: str, units: int = 32, dropout: float = 0.3, n_folds: int = 5):
     dfm = pd.DataFrame(fold_metrics)
     cv_summary = {f"{c}_mean": float(dfm[c].mean()) for c in dfm.columns}
     cv_summary.update({f"{c}_std": float(dfm[c].std()) for c in dfm.columns})
-    print("  میانگین CV:")
+    print("  CV mean:")
     for c in ["roc_auc", "pr_auc", "balanced_accuracy", "sensitivity", "specificity"]:
         print(f"    {c:18s}: {cv_summary[c+'_mean']:.3f} ± {cv_summary[c+'_std']:.3f}")
 
-    # ── مدل نهایی روی کل train، ارزیابی روی test ──
-    print("\n── ارزیابی نهایی روی test ──")
+    # ── Final model on all of train, evaluation on test ──
+    print("\n── Final evaluation on test ──")
     final = train_one(Xtr, ytr, T, F, units, dropout, seed=RANDOM_STATE)
     prob_te = final.predict(Xte, verbose=0).ravel()
     test_m = binary_metrics(yte, prob_te)
@@ -264,7 +264,7 @@ def run(csv_path: str, units: int = 32, dropout: float = 0.3, n_folds: int = 5):
     for c in ["balanced_accuracy", "f1", "mcc", "sensitivity", "specificity"]:
         print(f"    {c:18s}: {test_m[c]:.3f}")
 
-    # ── ذخیره ──
+    # ── Save ──
     final.save(os.path.join(ARTIFACT_DIR, "grud_model.keras"))
     np.savez(os.path.join(ARTIFACT_DIR, "grud_test_data.npz"),
              X_test=Xte, y_test=yte, pid_test=te.pid.astype(str),
@@ -276,7 +276,7 @@ def run(csv_path: str, units: int = 32, dropout: float = 0.3, n_folds: int = 5):
     with open(os.path.join(RESULTS_DIR, "grud_results.json"), "w",
               encoding="utf-8") as f:
         json.dump(out, f, indent=2, ensure_ascii=False)
-    print(f"\n  ✅ ذخیره شد: {ARTIFACT_DIR}/grud_model.keras , grud_test_data.npz")
+    print(f"\n  ✅ Saved: {ARTIFACT_DIR}/grud_model.keras , grud_test_data.npz")
     return out
 
 

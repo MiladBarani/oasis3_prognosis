@@ -2,26 +2,26 @@
 Release v2.2 (2026-10-17) | this file last changed in v2.1
 sanity_grud.py — File 6/N
 ==================================================================
-Sanity check روش‌های XAI (Adebayo et al., 2018) برای GRU-D.
+Sanity check of the XAI methods (Adebayo et al., 2018) for GRU-D.
 
-اصل: یک روشِ توضیحِ *معتبر* باید به وزن‌های مدل وابسته باشد. اگر وزن‌های
-مدل را تصادفی کنیم و توضیح تقریباً همان بماند، آن روش در واقع مدل را
-توضیح نمی‌دهد (مثل یک لبه‌یاب که فقط به ورودی نگاه می‌کند) و باید رد شود.
+Principle: a *valid* explanation method must depend on the model weights. If we
+randomize the model weights and the explanation stays almost the same, the method does not
+really explain the model (like an edge detector that only looks at the input) and it must be rejected.
 
-دو تست:
+Two tests:
   1. Model parameter randomization (full):
-     مدلِ آموزش‌دیده در برابر یک مدلِ کاملاً تصادفی (همان معماری، وزن
-     تصادفی). برای هر روش، شباهتِ توضیح‌ها را اندازه می‌گیریم.
-     شباهتِ پایین = روش *قبول می‌شود* (به مدل وابسته است).
-  2. Cascading randomization (لایه به لایه):
-     از سرِ خروجی به سمت پایین، تدریجی لایه‌ها را تصادفی می‌کنیم؛
-     توضیح باید هرچه بیشتر تصادفی می‌کنیم، بیشتر تغییر کند.
+     the trained model against a fully random model (same architecture, random
+     weights). For each method, we measure the similarity of the explanations.
+     Low similarity = the method *passes* (it depends on the model).
+  2. Cascading randomization (layer by layer):
+     from the output head downward, we randomize the layers step by step;
+     the more we randomize, the more the explanation should change.
 
-فرمول‌بندیِ درست (مطابق نسخهٔ V3 شما): شباهت = میانگین Spearman بین
-توضیحِ مدلِ اصلی و توضیحِ مدلِ تصادفی‌شده، روی بیماران. *پایین‌تر بهتر.*
+Correct formulation (as in your V3 version): similarity = mean Spearman between
+the explanation of the original model and that of the randomized model, over patients. *Lower is better.*
 
-ورودی: results/artifacts/grud_model.keras , grud_test_data.npz
-خروجی: results/xai/sanity.json
+Input: results/artifacts/grud_model.keras , grud_test_data.npz
+Output: results/xai/sanity.json
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ import keras
 from scipy.stats import spearmanr
 from sklearn.metrics import roc_auc_score
 
-from grud_model import (  # noqa: F401  (ثبت + ساخت معماری + آموزش)
+from grud_model import (  # noqa: F401  (registration + architecture + training)
     GRUDCell, build_model, fit_obs_standardizer, make_grud_inputs, train_one,
     RANDOM_STATE,
 )
@@ -60,10 +60,10 @@ def all_methods(model, X, F) -> Dict[str, np.ndarray]:
 
 
 def mean_similarity(a: np.ndarray, b: np.ndarray, obs=None) -> float:
-    """میانگین Spearman بین دو مجموعه توضیح (هر ردیف یک بیمار).
+    """Mean Spearman between two sets of explanations (one row per patient).
 
-    [v2] با obs (خروجی observed_features) فقط ویژگی‌های مشاهده‌شدهٔ هر بیمار مقایسه
-    می‌شوند تا صفرهای ساختاریِ مشترک شباهت را مصنوعی بالا نبرند.
+    [v2] With obs (output of observed_features), only the observed features of each patient are
+    compared, so that shared structural zeros do not raise the similarity artificially.
     """
     rhos = []
     for i in range(a.shape[0]):
@@ -74,7 +74,7 @@ def mean_similarity(a: np.ndarray, b: np.ndarray, obs=None) -> float:
 
 
 def randomized_like(model, T, F, seed=0) -> keras.Model:
-    """یک مدلِ هم‌معماری با وزن‌های تصادفیِ تازه."""
+    """A model with the same architecture and fresh random weights."""
     keras.utils.set_random_seed(seed)
     return build_model(T, F)
 
@@ -83,7 +83,7 @@ def verdict(sim: float) -> str:
     if np.isnan(sim):
         return "?"
     if sim < 0.30:
-        return "PASS (قوی)"
+        return "PASS (strong)"
     if sim < 0.60:
         return "WEAK"
     return "FAIL"
@@ -93,20 +93,20 @@ def run(csv_path: str = os.path.join("data", "integrated_data_rebuilt.csv")):
     os.makedirs(XAI_DIR, exist_ok=True)
     model, X, y, pid, feats, F = load_assets()
     T = X.shape[1]
-    print(f"  test: {X.shape}  ویژگی‌ها: {F}")
+    print(f"  test: {X.shape}  features: {F}")
 
-    # توضیح‌های مدلِ آموزش‌دیده
-    print("\n  توضیح‌های مدل آموزش‌دیده...")
+    # Explanations of the trained model
+    print("\n  Explanations of the trained model...")
     orig = all_methods(model, X, F)
     obs = observed_features(X, F)
     auc_trained = roc_auc_score(y, predict_prob(model, X))
 
-    # ── تست ۱: randomization کامل (میانگین روی چند seed) ──
-    # چرا چند seed: یک مدلِ تک-تصادفی ممکن است تصادفاً AUC غیرِ۰.۵ بدهد و تست را
-    # ناپایدار کند. با میانگین‌گیری روی چند وزنِ تصادفیِ مستقل، هم شباهت پایدار
-    # می‌شود و هم AUCِ تصادفیِ گزارش‌شده به مقدارِ موردانتظار (~۰.۵) نزدیک‌تر و
-    # قابل‌دفاع‌تر است.
-    print("\n── تست ۱: Model parameter randomization (کامل، میانگینِ چند seed) ──")
+    # ── Test 1: full randomization (mean over several seeds) ──
+    # Why several seeds: a single random model may by chance give an AUC far from 0.5 and make the test
+    # unstable. Averaging over several independent random weight sets makes the similarity stable,
+    # and the reported random AUC is closer to the expected value (~0.5) and
+    # easier to defend.
+    print("\n── Test 1: Model parameter randomization (full, mean over several seeds) ──")
     RAND_SEEDS = [123, 321, 777, 999, 2024]
     auc_rands = []
     sim_accum = {m: [] for m in METHODS}
@@ -118,18 +118,18 @@ def run(csv_path: str = os.path.join("data", "integrated_data_rebuilt.csv")):
             sim_accum[m].append(mean_similarity(orig[m], rand_attr[m], obs))
     auc_rand = float(np.mean(auc_rands))
     auc_rand_std = float(np.std(auc_rands))
-    print(f"    AUC مدل آموزش‌دیده: {auc_trained:.3f}   |   "
-          f"AUC مدل تصادفی (میانگینِ {len(RAND_SEEDS)} seed): "
+    print(f"    AUC of the trained model: {auc_trained:.3f}   |   "
+          f"AUC of the random model (mean of {len(RAND_SEEDS)} seeds): "
           f"{auc_rand:.3f} ± {auc_rand_std:.3f}")
-    # [v2] میانگینِ AUC انحراف‌های دو طرف ۰.۵ را خنثی می‌کند (مثلاً 0.264 و 0.634)؛
-    # چون انتساب‌ها قدرمطلق‌اند، مدلِ معکوس هم «اطلاعات‌دار» است → |AUC−0.5| گزارش می‌شود.
+    # [v2] The mean AUC cancels deviations on both sides of 0.5 (for example 0.264 and 0.634);
+    # because the attributions are absolute values, an inverted model is also "informative" → |AUC−0.5| is reported.
     auc_absdev = float(np.mean(np.abs(np.array(auc_rands) - 0.5)))
-    print(f"    AUC هر seed: {[round(a, 3) for a in auc_rands]}   میانگین |AUC−0.5| = {auc_absdev:.3f}")
-    print(f"    (AUC تصادفی باید نزدیک ۰.۵ باشد تا تست معتبر باشد)\n")
+    print(f"    AUC of each seed: {[round(a, 3) for a in auc_rands]}   mean |AUC−0.5| = {auc_absdev:.3f}")
+    print(f"    (the random AUC must be close to 0.5 for the test to be valid)\n")
 
     full_results = {}
     full_results_std = {}
-    print(f"    {'روش':22s} {'شباهت(اصلی↔تصادفی)':>22s}   حکم")
+    print(f"    {'Method':22s} {'Similarity(orig↔random)':>22s}   Verdict")
     for m in METHODS:
         sim = float(np.mean(sim_accum[m]))
         sd = float(np.std(sim_accum[m]))
@@ -137,17 +137,17 @@ def run(csv_path: str = os.path.join("data", "integrated_data_rebuilt.csv")):
         full_results_std[m] = sd
         print(f"    {m:22s} {sim:>14.3f} ± {sd:.3f}     {verdict(sim)}")
 
-    # ── تست ۲: cascading (تصادفی‌کردن تدریجیِ لایه‌های بالا) ──
-    print("\n── تست ۲: Cascading randomization (از سرِ خروجی به پایین) ──")
-    # ترتیب لایه‌های دارای وزن، از خروجی به ورودی
+    # ── Test 2: cascading (stepwise randomization of the top layers) ──
+    print("\n── Test 2: Cascading randomization (from the output head downward) ──")
+    # Order of the layers that have weights, from output to input
     weighted = [l for l in model.layers if l.get_weights()]
     cascade_layers = list(reversed(weighted))
     casc = keras.models.clone_model(model)
     casc.set_weights(model.get_weights())
     cascade_results = {m: [] for m in METHODS}
     stage_names = []
-    # [v2] re-initialization واقعی: وزن‌های هر لایه از یک مدلِ هم‌معماریِ تازه (با
-    # initializerهای خود لایه) کپی می‌شوند؛ قبلاً با N(0, 0.1) جایگزین می‌شدند.
+    # [v2] Real re-initialization: the weights of each layer are copied from a fresh model with the same architecture (with
+    # the layer's own initializers); before, they were replaced with N(0, 0.1).
     fresh = randomized_like(model, T, F, seed=7)
     for li, layer in enumerate(cascade_layers):
         idx = model.layers.index(layer)
@@ -157,38 +157,38 @@ def run(csv_path: str = os.path.join("data", "integrated_data_rebuilt.csv")):
         attr_c = all_methods(casc, X, F)
         for m in METHODS:
             cascade_results[m].append(mean_similarity(orig[m], attr_c[m], obs))
-    print(f"    مراحل (تجمعی): {stage_names}")
+    print(f"    Stages (cumulative): {stage_names}")
     for m in METHODS:
         seq = " → ".join(f"{v:.2f}" for v in cascade_results[m])
         print(f"    {m:22s}: {seq}")
-    print("    (انتظار: با تصادفی‌شدن بیشتر، شباهت باید کاهش یابد)")
+    print("    (expected: with more randomization, the similarity should decrease)")
 
-    # ── تست ۳: data randomization (آموزش روی برچسب‌های permute‌شده) ──
-    # مطابق روش V3 شما (Test 8): مدلی که واقعاً «هیچ» یاد نگرفته، ولی trained است.
-    print("\n── تست ۳: Data randomization (مدلِ آموزش‌دیده روی برچسب‌های permute) ──")
+    # ── Test 3: data randomization (training on permuted labels) ──
+    # As in your V3 method (Test 8): a model that has really learned "nothing", but is trained.
+    print("\n── Test 3: Data randomization (model trained on permuted labels) ──")
     ds = build_prognosis_dataset(csv_path, verbose=False)
     tr, te = patient_level_split(ds, test_size=0.3, random_state=RANDOM_STATE)
     mean, std = fit_obs_standardizer(tr.values, tr.mask)
     Xtr_full = make_grud_inputs(tr.values, tr.mask, tr.delta, mean, std)
     rng = np.random.default_rng(42)
     y_perm = rng.permutation(tr.y)
-    print("    آموزش مدل روی برچسب‌های permute‌شده...")
-    # [v2] seed متفاوت از مدل اصلی (قبلاً همان seed=42 → همان مقداردهی اولیه) و آموزش
-    # با تعداد epoch ثابت بدون early stopping روی برچسب‌های تصادفی (مطابق Adebayo et al.)
+    print("    Training the model on permuted labels...")
+    # [v2] Seed different from the original model (before, the same seed=42 → same initialization), and training
+    # with a fixed number of epochs without early stopping on the random labels (as in Adebayo et al.)
     perm_model = train_one(Xtr_full, y_perm, T, F, seed=RANDOM_STATE + 1000,
                            fixed_epochs=60)
-    auc_perm = roc_auc_score(y, predict_prob(perm_model, X))   # روی برچسب‌های واقعی test
-    print(f"    AUC مدلِ permute‌شده روی برچسب واقعی: {auc_perm:.3f} "
-          f"(باید نزدیک ۰.۵ باشد → چیزی یاد نگرفته)")
+    auc_perm = roc_auc_score(y, predict_prob(perm_model, X))   # on the real test labels
+    print(f"    AUC of the permuted model on the real labels: {auc_perm:.3f} "
+          f"(must be close to 0.5 → it has learned nothing)")
     perm_attr = all_methods(perm_model, X, F)
 
     data_results = {}
-    print(f"\n    {'روش':22s} {'شباهت(اصلی↔permute)':>20s}   حکم")
+    print(f"\n    {'Method':22s} {'Similarity(orig↔permute)':>20s}   Verdict")
     for m in METHODS:
         sim = mean_similarity(orig[m], perm_attr[m], obs)
         data_results[m] = sim
         print(f"    {m:22s} {sim:>18.3f}     {verdict(sim)}")
-    print("    (شباهت پایین = روش به برچسب/مدل حساس است → معتبر)")
+    print("    (low similarity = the method is sensitive to the label/model → valid)")
 
     out = {
         "auc_trained": float(auc_trained),
@@ -204,12 +204,12 @@ def run(csv_path: str = os.path.join("data", "integrated_data_rebuilt.csv")):
         "data_randomization_verdict": {m: verdict(data_results[m]) for m in METHODS},
         "cascading_stages": stage_names,
         "cascading_similarity": cascade_results,
-        "note": ("شباهتِ پایین‌تر = روشِ معتبرتر (به مدل/برچسب وابسته است). "
-                 "تست ۱ روی چند seed میانگین گرفته شده تا پایدار و معتبر باشد."),
+        "note": ("Lower similarity = more valid method (it depends on the model/label). "
+                 "Test 1 is averaged over several seeds so that it is stable and valid."),
     }
     with open(os.path.join(XAI_DIR, "sanity.json"), "w", encoding="utf-8") as f:
         json.dump(out, f, indent=2, ensure_ascii=False)
-    print(f"\n  ✅ ذخیره شد: {XAI_DIR}/sanity.json")
+    print(f"\n  ✅ Saved: {XAI_DIR}/sanity.json")
     return out
 
 

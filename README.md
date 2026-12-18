@@ -2,6 +2,8 @@
 
 This repository contains the code of the TriAx paper (manuscript under submission, version 2.6; data, models and locked results of release v2.2). It is archived on Zenodo as version v2.6-hiss: [https://doi.org/10.5281/zenodo.23975368](https://doi.org/10.5281/zenodo.23975368) (concept DOI; it resolves to the latest version). It builds a leakage-controlled task of progression to dementia from the OASIS-3 cohort and trains three models on it: LightGBM, GRU-D and a small Transformer. It then audits the explanations of the GRU-D model with five attribution methods on three axes: cross-method agreement, sanity (dependence on the learned weights) and faithfulness (impact on the prediction). The audit tests whether the two validity axes rank the methods in the same order, and checks how robust the answer is.
 
+Version v2.9 (tag `v2.9-peerj`): all comments, docstrings and printed messages are now in English. No code logic changed: for every `.py` file, the syntax tree is identical to v2.6-hiss when all string constants are masked, so all results stay the same.
+
 ---
 
 ## Key findings

@@ -1,25 +1,25 @@
 """
 Release v2.2 (2026-10-17) | this file last changed in v2.1
-confusion_consistent.py — گامِ ۱: confusion matrix هم‌راستا با جدول ۲
+confusion_consistent.py: step 1: confusion matrix consistent with Table 2
 ==================================================================
-مشکل: confusion_matrices.py مدل‌های GRU-D و Transformer را دوباره آموزش
-می‌دهد؛ به‌خاطرِ non-determinismِ backend، شکلِ ۶ از مدلی متفاوت با جدول ۲
-آمده است.
+Problem: confusion_matrices.py trains the GRU-D and Transformer models again;
+because of backend non-determinism, Figure 6 came from a model that differs from
+the Table 2 model.
 
-راه‌حل (هیچ فایلِ موجودی تغییر نمی‌کند):
-  GRU-D        ← همان مدلِ ذخیره‌شدهٔ results/artifacts/grud_model.keras
-                 (همان مدلِ جدول ۲، شکل ۴ و تحلیل‌های XAI) با پیش‌بینیِ قطعی.
-  LightGBM     ← قطعی است؛ مثلِ قبل آموزش می‌بیند.
-  Transformer  ← یک‌بار آموزش؛ *همهٔ* معیارها (جدول ۲ + confusion) از همین
-                 یک اجرا. مدل و احتمال‌ها ذخیره می‌شوند.
+Solution (no existing file changes):
+  GRU-D        <- the same saved model results/artifacts/grud_model.keras
+                 (the model of Table 2, Figure 4 and the XAI analyses) with deterministic prediction.
+  LightGBM     <- deterministic; it is trained as before.
+  Transformer  <- trained once; *all* metrics (Table 2 + confusion) come from this
+                 single run. The model and the probabilities are saved.
 
-اجرا:
+Run:
     python confusion_consistent.py data\\integrated_data.csv
 
-خروجی‌ها:
-    results/confusion_consistent.json                  همهٔ معیارها + مقایسه با JSONهای قبلی
-    results/artifacts/test_probs.npz                   احتمال‌های هر سه مدل روی test
-    results/artifacts/transformer_model.keras          مدلِ Transformer (برای بازتولید)
+Outputs:
+    results/confusion_consistent.json                  all metrics + comparison with the earlier JSON files
+    results/artifacts/test_probs.npz                   probabilities of all three models on test
+    results/artifacts/transformer_model.keras          the Transformer model (for reproduction)
     results/figures/fig10_confusion_matrices_consistent.png
 """
 
@@ -42,7 +42,7 @@ from oasis_prognosis_data import (
     build_prognosis_dataset, patient_level_split, LeakFreeImputerScaler,
 )
 from lgbm_baseline import build_tabular_features, make_lgbm, binary_metrics, bootstrap_ci
-from grud_model import GRUDCell  # noqa: F401  (ثبتِ custom layer)
+from grud_model import GRUDCell  # noqa: F401  (registers the custom layer)
 import transformer_ablation as tfm
 from confusion_matrices import cm_stats, draw_panel, MODEL_COLOR, THRESHOLD
 
@@ -62,7 +62,7 @@ def _load_json(path):
 
 
 def full_metrics(y, prob):
-    """معیارهای جدول ۲ + CIِ bootstrap + confusion، همه از یک بردارِ احتمال."""
+    """Table 2 metrics + bootstrap CI + confusion, all from one probability vector."""
     m = binary_metrics(y, prob)
     _, auc_lo, auc_hi = bootstrap_ci(y, prob, "roc_auc")
     _, ap_lo, ap_hi = bootstrap_ci(y, prob, "pr_auc")
@@ -72,8 +72,8 @@ def full_metrics(y, prob):
 
 
 def paired_comparison(y, probs, n_boot=2000, seed=42):
-    """[v2] bootstrap جفتی (همان بیماران) برای اختلاف ROC-AUC بین مدل‌ها.
-    هم‌پوشانیِ CIهای حاشیه‌ای آزمونِ اختلاف نیست."""
+    """[v2] Paired bootstrap (same patients) for the ROC-AUC difference between models.
+    Overlap of the marginal CIs is not a test of the difference."""
     from sklearn.metrics import roc_auc_score
     rng = np.random.default_rng(seed)
     out = {}
@@ -97,9 +97,9 @@ def paired_comparison(y, probs, n_boot=2000, seed=42):
 
 
 def matched_sensitivity(y, probs, ref="GRU-D"):
-    """[v2] مقایسهٔ نقطهٔ کار در حساسیتِ برابر: آستانهٔ هر مدل طوری انتخاب می‌شود که
-    حداقل همان تعداد TP مدلِ مرجع (در آستانهٔ ۰.۵) را بدهد؛ سپس FPها مقایسه می‌شوند.
-    (آستانهٔ ۰.۵ برای مدل‌هایی با وزن‌دهی کلاسِ متفاوت قابل‌مقایسه نیست.)"""
+    """[v2] Operating-point comparison at equal sensitivity: each model's threshold is chosen so that
+    it gives at least the TP count of the reference model (at threshold 0.5); then the FPs are compared.
+    (Threshold 0.5 is not comparable for models with different class weighting.)"""
     tp_ref = int(((probs[ref] >= THRESHOLD) & (y == 1)).sum())
     out = {"reference_model": ref, "reference_tp_at_0.5": tp_ref, "per_model": {}}
     for name, p in probs.items():
@@ -126,17 +126,17 @@ def run(csv_path: str):
     y_te = te.y.astype(int)
     probs = {}
 
-    # ── GRU-D: مدلِ ذخیره‌شده (همان مدلِ جدول ۲) ──
-    print("  GRU-D: بارگذاریِ مدلِ ذخیره‌شده...")
+    # ── GRU-D: saved model (the Table 2 model) ──
+    print("  GRU-D: loading the saved model...")
     grud = keras.saving.load_model(os.path.join(ART, "grud_model.keras"))
     d = np.load(os.path.join(ART, "grud_test_data.npz"), allow_pickle=True)
-    # کنترل: test ذخیره‌شده دقیقاً همان split است
-    assert np.array_equal(d["y_test"].astype(int), y_te), "y_test ذخیره‌شده با split فعلی یکی نیست!"
-    assert np.array_equal(d["pid_test"].astype(str), te.pid.astype(str)), "ترتیبِ بیماران یکی نیست!"
+    # Check: the saved test set is exactly the same split
+    assert np.array_equal(d["y_test"].astype(int), y_te), "Saved y_test does not match the current split!"
+    assert np.array_equal(d["pid_test"].astype(str), te.pid.astype(str)), "Patient order does not match!"
     probs["GRU-D"] = grud.predict(d["X_test"].astype("float32"), verbose=0).ravel()
 
-    # ── LightGBM (قطعی) ──
-    print("  LightGBM: آموزش...")
+    # ── LightGBM (deterministic) ──
+    print("  LightGBM: training...")
     Xtr_t, cols = build_tabular_features(tr)
     Xte_t, _ = build_tabular_features(te)
     Xtr_t = pd.DataFrame(Xtr_t, columns=cols)
@@ -145,11 +145,11 @@ def run(csv_path: str):
     clf = make_lgbm(spw); clf.fit(Xtr_t, tr.y)
     probs["LightGBM"] = clf.predict_proba(Xte_t)[:, 1]
 
-    # ── Transformer: [v2] مدلِ ذخیره‌شده توسط transformer_ablation.py (بدون آموزش مجدد) ──
+    # ── Transformer: [v2] model saved by transformer_ablation.py (no retraining) ──
     tpath = os.path.join(ART, "transformer_model.keras")
     if not os.path.exists(tpath):
-        sys.exit("  ❌ ابتدا transformer_ablation.py را اجرا کنید (مدل Transformer ذخیره نشده).")
-    print("  Transformer: بارگذاریِ مدلِ ذخیره‌شده...")
+        sys.exit("  ❌ Run transformer_ablation.py first (the Transformer model is not saved).")
+    print("  Transformer: loading the saved model...")
     tf_model = keras.saving.load_model(tpath)
     imp = LeakFreeImputerScaler().fit(tr.values, tr.mask)
     Xte_f = imp.transform(te.values, te.mask)
@@ -159,7 +159,7 @@ def run(csv_path: str):
     np.savez(os.path.join(ART, "test_probs.npz"), y_test=y_te,
              pid_test=te.pid.astype(str), **{k.replace("-", "_"): v for k, v in probs.items()})
 
-    # ── معیارها + مقایسه با JSONهای قبلی ──
+    # ── Metrics + comparison with the earlier JSON files ──
     previous = {
         "LightGBM": _load_json(os.path.join(RESULTS, "lgbm_cv_results.json")),
         "GRU-D": _load_json(os.path.join(RESULTS, "grud_results.json")),
@@ -167,7 +167,7 @@ def run(csv_path: str):
     }
     results = {}
     print("\n  " + "=" * 78)
-    print(f"  {'مدل':12s} {'معیار':18s} {'جدید':>8s} {'قبلی (جدول ۲)':>14s} {'اختلاف':>9s}")
+    print(f"  {'Model':12s} {'Metric':18s} {'New':>8s} {'Old (Table 2)':>14s} {'Diff':>9s}")
     for name in ORDER:
         r = full_metrics(y_te, probs[name])
         prev = previous[name]["test"] if previous[name] else {}
@@ -196,7 +196,7 @@ def run(csv_path: str):
     with open(os.path.join(RESULTS, "confusion_consistent.json"), "w", encoding="utf-8") as f:
         json.dump(out, f, indent=2, ensure_ascii=False)
 
-    # ── شکل (همان سبکِ confusion_matrices.py) ──
+    # ── Figure (same style as confusion_matrices.py) ──
     fig, axes = plt.subplots(1, 3, figsize=(12, 4.3))
     for ax, name in zip(axes, ORDER):
         draw_panel(ax, results[name]["confusion"], name, MODEL_COLOR[name])
@@ -209,9 +209,9 @@ def run(csv_path: str):
     plt.close(fig)
 
     ok = results["GRU-D"]["max_abs_diff_vs_previous"]
-    print(f"\n  کنترلِ GRU-D (باید ≈ 0 باشد چون همان مدل است): max|diff| = "
+    print(f"\n  GRU-D check (must be ≈ 0 because it is the same model): max|diff| = "
           f"{ok if ok is None else f'{ok:.4f}'}")
-    print(f"  ✅ ذخیره شد: {RESULTS}/confusion_consistent.json , "
+    print(f"  ✅ Saved: {RESULTS}/confusion_consistent.json , "
           f"{ART}/test_probs.npz , {FIG}/fig10_confusion_matrices_consistent.png")
     return out
 

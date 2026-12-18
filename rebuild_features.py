@@ -2,25 +2,25 @@
 Release v2.2 (2026-10-17) | this file last changed in v2.2
 rebuild_features.py — File 0/N  [v2.2]
 ==================================================================
-ساخت دادهٔ ورودی مدل‌ها از فایل یکپارچهٔ drop-in و فرم‌های خام UDS.
+Builds the model input data from the integrated drop-in file and the raw UDS forms.
 
-[v2.2] منبع: oasis3_integrated_v2_dropin.csv (یکپارچه‌سازی با پنجرهٔ ±۶۰ روز روی
-ستون‌فقرات ویزیت‌های CDR). همهٔ ویژگی‌های آن با فرم‌های خام بازتولید و ۱۰۰٪ تأیید شده‌اند.
-در نسخهٔ v2.1 منبع integrated_data.csv (تطبیق روزِ دقیق) بود.
+[v2.2] Source: oasis3_integrated_v2_dropin.csv (integration with a ±60-day window on the
+backbone of the CDR visits). All its features were reproduced from the raw forms and confirmed 100%.
+In version v2.1 the source was integrated_data.csv (exact-day matching).
 
-قواعد:
-  - ردیف‌های بدون برچسب CDR حذف می‌شوند (یک ردیف خراب: OAS30753، روز −39520، سن منفی).
-  - MMSE : تغییر نام Memory_Score (برابر MMSE فرم B4).
-  - FAQ  : از همان رکورد B7 که drop-in در پنجرهٔ ±۶۰ روز انتخاب کرده؛ آیتم‌های معتبر 0..3،
-           اگر حداقل FAQ_MIN_VALID آیتم معتبر باشد FAQ = میانگین × 10 (prorating)، وگرنه NaN.
-           (drop-in کدهای 8/9 را صفر گرفته بود؛ این تطبیق قبل از جایگزینی بررسی می‌شود.)
-  - GDS  : مقدار drop-in (= GDS کل فرم B6)؛ اگر NOGDS == 1 (اجرا نشده) → NaN.
-  بقیهٔ ستون‌ها دست‌نخورده می‌مانند.
+Rules:
+  - Rows without a CDR label are removed (one broken row: OAS30753, day −39520, negative age).
+  - MMSE : rename of Memory_Score (equal to the MMSE of form B4).
+  - FAQ  : from the same B7 record that the drop-in selected in the ±60-day window; valid items 0..3,
+           if at least FAQ_MIN_VALID items are valid, FAQ = mean × 10 (prorating), otherwise NaN.
+           (The drop-in had counted the codes 8/9 as zero; this match is checked before the replacement.)
+  - GDS  : the drop-in value (= total GDS of form B6); if NOGDS == 1 (not administered) → NaN.
+  All other columns stay unchanged.
 
-اجرا:
+Run:
     python rebuild_features.py data/integrated_data_dropin.csv data/raw data/integrated_data_rebuilt.csv
-که data/raw شامل functional_assessment_faq_B7.csv و OASIS3_UDSb6_gds.csv است.
-گزارش در کنار خروجی با پسوند _report.json ذخیره می‌شود.
+where data/raw holds functional_assessment_faq_B7.csv and OASIS3_UDSb6_gds.csv.
+The report is saved next to the output with the suffix _report.json.
 """
 
 from __future__ import annotations
@@ -38,11 +38,11 @@ GDS_FILE = "OASIS3_UDSb6_gds.csv"
 FAQ_ITEMS = ["BILLS", "TAXES", "SHOPPING", "GAMES", "STOVE",
              "MEALPREP", "EVENTS", "PAYATTN", "REMDATES", "TRAVEL"]
 FAQ_MIN_VALID = 7
-WINDOW_DAYS = 60   # همان پنجرهٔ ساخت drop-in
+WINDOW_DAYS = 60   # the same window used to build the drop-in
 
 
 def match_form(df: pd.DataFrame, form: pd.DataFrame, cols: list) -> pd.DataFrame:
-    """[v2.2] برای هر ویزیت df نزدیک‌ترین رکورد فرم در پنجرهٔ ±WINDOW_DAYS روز (همان روش drop-in)."""
+    """[v2.2] For each visit in df, the nearest form record in the ±WINDOW_DAYS-day window (same method as the drop-in)."""
     f = form[KEY + cols].dropna(subset=cols, how="all").rename(columns={"days_to_visit": "form_day"})
     left = df[KEY].reset_index().sort_values("days_to_visit")
     m = pd.merge_asof(left, f.sort_values("form_day"), left_on="days_to_visit", right_on="form_day",
@@ -52,29 +52,29 @@ def match_form(df: pd.DataFrame, form: pd.DataFrame, cols: list) -> pd.DataFrame
 
 def rebuild(csv_path: str, raw_dir: str, out_path: str) -> dict:
     df = pd.read_csv(csv_path, low_memory=False)
-    assert not df.duplicated(KEY).any(), "کلید (OASISID, days_to_visit) یکتا نیست"
+    assert not df.duplicated(KEY).any(), "The key (OASISID, days_to_visit) is not unique"
     report = {"version": "v2.2", "input": os.path.basename(csv_path), "n_rows_input": len(df)}
 
-    # --- ردیف‌های بدون برچسب CDR
+    # --- Rows without a CDR label
     bad = df["Label"].isna()
     report["dropped_rows_without_label"] = df.loc[bad, KEY + ["Age"]].to_dict("records")
     df = df.loc[~bad].reset_index(drop=True)
     n = len(df)
     report["n_rows_output"] = n
 
-    # --- MMSE: فقط تغییر نام
+    # --- MMSE: rename only
     df = df.rename(columns={"Memory_Score": "MMSE"})
 
-    # --- FAQ: prorating روی همان رکورد B7 که drop-in انتخاب کرده
+    # --- FAQ: prorating on the same B7 record that the drop-in selected
     b7 = match_form(df, pd.read_csv(os.path.join(raw_dir, FAQ_FILE)), FAQ_ITEMS)
     items = b7[FAQ_ITEMS].where(b7[FAQ_ITEMS].isin([0, 1, 2, 3]))
     n_valid = items.notna().sum(axis=1)
     matched = b7[FAQ_ITEMS].notna().any(axis=1)
-    valid_sum = items.sum(axis=1, min_count=1).where(matched)   # همهٔ آیتم‌ها 8/9 → NaN (مثل drop-in)
+    valid_sum = items.sum(axis=1, min_count=1).where(matched)   # all items 8/9 → NaN (as in the drop-in)
     old = df["FAQ_Score"]
     same = old.notna() == valid_sum.notna()
     agree = np.isclose(old[old.notna() & valid_sum.notna()], valid_sum[old.notna() & valid_sum.notna()])
-    assert same.all() and agree.all(), "رکورد B7 بازیابی‌شده با FAQ فایل drop-in یکی نیست"
+    assert same.all() and agree.all(), "The recovered B7 record does not match the FAQ of the drop-in file"
     new = (items.mean(axis=1) * 10).where(n_valid >= FAQ_MIN_VALID)
     report["FAQ"] = {
         "rule": f"mean of valid items (0-3) x 10 if >= {FAQ_MIN_VALID}/10 valid; record = drop-in's +/-{WINDOW_DAYS}-day B7 match",
@@ -87,12 +87,12 @@ def rebuild(csv_path: str, raw_dir: str, out_path: str) -> dict:
     }
     df["FAQ_Score"] = new.values
 
-    # --- GDS: مقدار drop-in، مگر اینکه فرم اجرا نشده باشد
+    # --- GDS: the drop-in value, unless the form was not administered
     b6 = match_form(df, pd.read_csv(os.path.join(raw_dir, GDS_FILE)), ["GDS", "NOGDS"])
     old = df["GDS_Total"]
     both = old.notna() & b6["GDS"].notna()
     assert (old.notna() == b6["GDS"].notna()).all() and np.isclose(old[both], b6["GDS"][both]).all(), \
-        "GDS فایل drop-in با رکورد B6 یکی نیست"
+        "The GDS of the drop-in file does not match the B6 record"
     new = old.where(b6["NOGDS"] != 1).where(old.between(0, 15))
     report["GDS"] = {
         "rule": f"drop-in value (= B6 GDS total of the +/-{WINDOW_DAYS}-day match); NaN if NOGDS == 1",

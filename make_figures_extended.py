@@ -2,10 +2,10 @@
 Release v2.2 (2026-10-17) | this file last changed in v2.1
 make_figures_extended.py — File 11/N
 ==================================================================
-نمودارهای تکمیلیِ پُرارزش برای مقاله (بدونِ تصویرِ مغز).
-خروجی: results/figures/ext_*.png
+High-value supplementary figures for the paper (no brain images).
+Output: results/figures/ext_*.png
 
-شامل:
+Includes:
   S1  CONSORT-style cohort flow
   S2  Missingness per feature (motivates masking / GRU-D)
   S3  Swimmer plot — longitudinal visit structure & conversion
@@ -13,7 +13,7 @@ make_figures_extended.py — File 11/N
   S5  LightGBM SHAP beeswarm
   S6  Temporal attribution profile (importance over visits)
 
-پیش‌نیاز: همان فایل‌های پروژه + results/artifacts/ (فایل ۳).
+Prerequisites: the same project files + results/artifacts/ (file 3).
 """
 
 from __future__ import annotations
@@ -92,11 +92,11 @@ def s1_consort(csv):
 
 # ── S2: missingness per feature ───────────────────────────────
 def s2_missingness(csv):
-    # [v2] گمشدگی روی همان ورودی‌های مدل (پنجره‌های ورودی کوهورت نهایی، بعد از پاک‌سازی
-    # sentinelها) — قبلاً روی CSV خامِ همهٔ ۱۳۷۷ نفر و همهٔ ویزیت‌ها حساب می‌شد.
+    # [v2] Missingness on the same model inputs (input windows of the final cohort, after cleaning
+    # the sentinels); before, it was computed on the raw CSV of all 1377 participants and all visits.
     from oasis_prognosis_data import build_prognosis_dataset
     ds = build_prognosis_dataset(csv, verbose=False)
-    valid = ds.mask.sum(axis=2) > 0                              # گام‌های غیر-padding
+    valid = ds.mask.sum(axis=2) > 0                              # non-padding steps
     obs_rate = ds.mask[valid].mean(axis=0)                       # (F,)
     miss = pd.Series((1 - obs_rate) * 100, index=ds.feature_names).sort_values()
     fig, ax = plt.subplots(figsize=(7, 6.5))
@@ -119,7 +119,7 @@ def s3_swimmer(csv, n_each=14):
 
     from oasis_prognosis_data import _label_and_window
     df = load_raw(csv)
-    # [v2] فقط بیماران واجد شرایطِ کوهورت تحلیلی (همان قواعد برچسب)، و زمان از اولین ویزیت
+    # [v2] Only patients eligible for the analysis cohort (same label rules), with time from the first visit
     df[TIME_COL] = df[TIME_COL] - df.groupby(ID_COL)[TIME_COL].transform("min")
     prog, stable = [], []
     for pid, pdf in df.groupby(ID_COL):
@@ -215,7 +215,7 @@ def _grud():
     model = keras.saving.load_model(f"{ART}/grud_model.keras")
     d = np.load(f"{ART}/grud_test_data.npz", allow_pickle=True)
     X, y = d["X_test"].astype("float32"), d["y_test"].astype(int)
-    # [v2] احتمال‌های قطعی (همان جدول ۲)؛ قبلاً MC-dropout ِ غیرقابل‌تکرار
+    # [v2] Deterministic probabilities (same as Table 2); before, the non-reproducible MC-dropout
     prob = model.predict(X, verbose=0).ravel()
     return model, X, y, prob
 
@@ -299,7 +299,7 @@ def s6_temporal(model, X):
 
 def run(csv):
     os.makedirs(FIG, exist_ok=True)
-    print("نمودارهای تکمیلی...")
+    print("Supplementary figures...")
     s1_consort(csv)
     s2_missingness(csv)
     s3_swimmer(csv)
@@ -309,8 +309,8 @@ def run(csv):
         s4_dca(y, prob)
         s6_temporal(model, X)
     except Exception as e:
-        print(f"  [S4/S6] رد شد: {e}")
-    print(f"\n  ✅ در {FIG}/ (ext_s1..s6)")
+        print(f"  [S4/S6] skipped: {e}")
+    print(f"\n  ✅ In {FIG}/ (ext_s1..s6)")
 
 
 if __name__ == "__main__":

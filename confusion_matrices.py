@@ -1,31 +1,31 @@
 """
 Release v2.2 (2026-10-17) | this file last changed in v2.1
-[v2] هشدار: این اسکریپت GRU-D و Transformer را دوباره آموزش می‌دهد و خروجی‌اش با مدل‌های
-ذخیره‌شده (جدول ۲) یکی نیست. برای شکل/اعداد مقاله از confusion_consistent.py استفاده کنید؛
-این فایل فقط به‌عنوان کتابخانهٔ توابع کمکی (cm_stats, draw_panel) نگه داشته شده است.
+[v2] Warning: this script trains GRU-D and Transformer again, and its output does not match the
+saved models (Table 2). For the paper figure and numbers, use confusion_consistent.py;
+this file is kept only as a library of helper functions (cm_stats, draw_panel).
 
 confusion_matrices.py — File 14/N
 ==================================================================
-ماتریسِ درهم‌ریختگی (confusion matrix) برای هر سه مدل روی *همان* test set.
+Confusion matrix for all three models on the *same* test set.
 
-چرا این فایل ارزش دارد:
-  ROC-AUC/PR-AUC معیارهای اصلی و threshold-free‌اند، اما داورِ بالینی
-  می‌خواهد تعدادِ خامِ TP/FP/FN/TN را هم ببیند — به‌ویژه با کلاسِ مثبتِ
-  کوچک (~۱۸.۷٪). این فایل confusion matrix را در آستانهٔ ۰.۵ (که صریحاً
-  دلخواه است و اعلام می‌شود) برای هر سه مدل می‌سازد، تا مقایسه در یک نگاه
-  ممکن باشد.
+Why this file is useful:
+  ROC-AUC/PR-AUC are the main metrics and are threshold-free, but a clinical reviewer
+  also wants to see the raw TP/FP/FN/TN counts, especially with a small positive
+  class (~18.7%). This file builds the confusion matrix at threshold 0.5 (which is
+  explicitly arbitrary and is stated as such) for all three models, so that the comparison
+  is possible at a glance.
 
-نکتهٔ انصاف: هر سه مدل از patient_level_split(test_size=0.3, random_state=42)
-استفاده می‌کنند، یعنی *دقیقاً همان بیماران و همان برچسب‌ها* در test —
-پس confusion matrixها مستقیماً قابل‌مقایسه‌اند.
+Fairness note: all three models use patient_level_split(test_size=0.3, random_state=42),
+that is, *exactly the same patients and the same labels* in test,
+so the confusion matrices are directly comparable.
 
-آستانه: 0.5 (ثابت، دلخواه). چون معیارهای اصلی threshold-free‌اند، این
-شکل مکمل است، نه معیارِ اصلی.
+Threshold: 0.5 (fixed, arbitrary). Because the main metrics are threshold-free, this
+figure is supplementary, not a main metric.
 
-اجرا:
+Run:
     python confusion_matrices.py data\\integrated_data.csv
 
-خروجی:
+Output:
     results/confusion_matrices.json
     results/figures/fig10_confusion_matrices.png
 """
@@ -57,12 +57,12 @@ RESULTS = "results"
 FIG = os.path.join(RESULTS, "figures")
 THRESHOLD = 0.5
 
-# رنگِ هر مدل، هم‌راستا با fig1 پروژه
+# Color of each model, consistent with the project's fig1
 MODEL_COLOR = {"LightGBM": "#2c6fbb", "GRU-D": "#d1495b", "Transformer": "#7a8450"}
 
 
 def cm_stats(y_true, y_prob, thr=THRESHOLD):
-    """confusion matrix + معیارهای مشتق‌شده در آستانهٔ داده‌شده."""
+    """Confusion matrix + derived metrics at the given threshold."""
     y_pred = (y_prob >= thr).astype(int)
     tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
     sens = tp / (tp + fn) if (tp + fn) > 0 else 0.0     # recall/sensitivity
@@ -75,7 +75,7 @@ def cm_stats(y_true, y_prob, thr=THRESHOLD):
 
 
 # ==================================================================
-# احتمال‌های هر مدل روی همان test set
+# Probabilities of each model on the same test set
 # ==================================================================
 
 def get_probs(csv_path):
@@ -86,7 +86,7 @@ def get_probs(csv_path):
     probs = {}
 
     # ── LightGBM ──
-    print("  آموزش LightGBM...")
+    print("  Training LightGBM...")
     Xtr_t, cols = build_tabular_features(tr)
     Xte_t, _ = build_tabular_features(te)
     Xtr_t = pd.DataFrame(Xtr_t, columns=cols)
@@ -96,7 +96,7 @@ def get_probs(csv_path):
     probs["LightGBM"] = clf.predict_proba(Xte_t)[:, 1]
 
     # ── GRU-D ──
-    print("  آموزش GRU-D...")
+    print("  Training GRU-D...")
     mean, std = fit_obs_standardizer(tr.values, tr.mask)
     Xtr_g = make_grud_inputs(tr.values, tr.mask, tr.delta, mean, std)
     Xte_g = make_grud_inputs(te.values, te.mask, te.delta, mean, std)
@@ -104,7 +104,7 @@ def get_probs(csv_path):
     probs["GRU-D"] = grud.predict(Xte_g, verbose=0).ravel()
 
     # ── Transformer ──
-    print("  آموزش Transformer...")
+    print("  Training Transformer...")
     imp = LeakFreeImputerScaler().fit(tr.values, tr.mask)
     Xtr_f = imp.transform(tr.values, tr.mask)
     Xte_f = imp.transform(te.values, te.mask)
@@ -117,14 +117,14 @@ def get_probs(csv_path):
 
 
 # ==================================================================
-# رسم
+# Plotting
 # ==================================================================
 
 def draw_panel(ax, cm, title, color):
-    """یک پنلِ 2×2 برای یک مدل."""
+    """One 2x2 panel for one model."""
     M = np.array([[cm["tn"], cm["fp"]],
                   [cm["fn"], cm["tp"]]], dtype=float)
-    # نرمال‌سازیِ سطری برای ته‌رنگ (per true-class rate)
+    # Row normalization for the cell shading (per true-class rate)
     row = M.sum(axis=1, keepdims=True)
     Mn = np.divide(M, row, out=np.zeros_like(M), where=row > 0)
 
@@ -147,13 +147,13 @@ def draw_panel(ax, cm, title, color):
 
 def run(csv_path):
     os.makedirs(FIG, exist_ok=True)
-    print(f"  ساخت confusion matrix برای سه مدل (آستانه={THRESHOLD})\n")
+    print(f"  Building the confusion matrix for three models (threshold={THRESHOLD})\n")
     y_te, probs = get_probs(csv_path)
 
     order = ["LightGBM", "GRU-D", "Transformer"]
     results = {}
     print("\n  " + "=" * 58)
-    print(f"  {'مدل':12s} {'TN':>5s} {'FP':>5s} {'FN':>5s} {'TP':>5s}  "
+    print(f"  {'Model':12s} {'TN':>5s} {'FP':>5s} {'FN':>5s} {'TP':>5s}  "
           f"{'Sens':>5s} {'Spec':>5s} {'PPV':>5s}")
     for name in order:
         cm = cm_stats(y_te, probs[name])
@@ -165,15 +165,15 @@ def run(csv_path):
     n_pos = int(y_te.sum()); n_neg = int(len(y_te) - n_pos)
     meta = {"threshold": THRESHOLD, "n_test": int(len(y_te)),
             "n_positive": n_pos, "n_negative": n_neg,
-            "note": ("confusion matrix در آستانهٔ ثابتِ 0.5 (دلخواه). "
-                     "معیارهای اصلیِ مقاله threshold-free‌اند (ROC/PR-AUC). "
-                     "هر سه مدل روی همان test split ارزیابی شده‌اند.")}
+            "note": ("Confusion matrix at the fixed threshold 0.5 (arbitrary). "
+                     "The main metrics of the paper are threshold-free (ROC/PR-AUC). "
+                     "All three models are evaluated on the same test split.")}
     out = {"meta": meta, "per_model": results}
     with open(os.path.join(RESULTS, "confusion_matrices.json"), "w",
               encoding="utf-8") as f:
         json.dump(out, f, indent=2, ensure_ascii=False)
 
-    # ── شکلِ سه‌پنلی ──
+    # ── Three-panel figure ──
     fig, axes = plt.subplots(1, 3, figsize=(12, 4.3))
     for ax, name in zip(axes, order):
         draw_panel(ax, results[name], name, MODEL_COLOR[name])
@@ -184,7 +184,7 @@ def run(csv_path):
     fig.savefig(os.path.join(FIG, "fig10_confusion_matrices.png"), dpi=300,
                 bbox_inches="tight")
     plt.close(fig)
-    print(f"\n  ✅ ذخیره شد: {RESULTS}/confusion_matrices.json , "
+    print(f"\n  ✅ Saved: {RESULTS}/confusion_matrices.json , "
           f"{FIG}/fig10_confusion_matrices.png")
     return out
 

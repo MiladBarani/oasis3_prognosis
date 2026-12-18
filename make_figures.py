@@ -2,10 +2,10 @@
 Release v2.2 (2026-10-17) | this file last changed in v2.0
 make_figures.py — File 10/N
 ==================================================================
-تولید نمودارهای چاپی (PNG، 300 DPI) از فایل‌های نتایج در results/.
-برچسب‌ها انگلیسی‌اند (هم برای رندرِ درست، هم برای مقالهٔ بین‌المللی).
+Produces print-quality figures (PNG, 300 DPI) from the result files in results/.
+The labels are in English (for correct rendering and for an international paper).
 
-پیش‌نیازها (هر کدام نبود، آن شکل رد می‌شود):
+Prerequisites (if one is missing, that figure is skipped):
   results/lgbm_cv_results.json, grud_results.json, transformer_results.json,
   results/multiseed_summary.json,
   results/xai/{agreement_matrix.csv, sanity.json, faithfulness.json,
@@ -13,7 +13,7 @@ make_figures.py — File 10/N
               treeshap_lgbm.json},
   results/artifacts/{grud_model.keras, grud_test_data.npz}
 
-خروجی: results/figures/fig1..fig8 .png
+Output: results/figures/fig1..fig8 .png
 """
 
 from __future__ import annotations
@@ -52,11 +52,11 @@ def _load(path):
 
 # ── Fig 1: model comparison ───────────────────────────────────
 def fig1_models():
-    # [v2] هر سه مدل روی «همان» test مشترک با CIِ bootstrap هم‌نوع (قبلاً GRU-D با CIِ
-    # میانگینِ ۲۰ seed و Transformer از یک JSON کهنه رسم می‌شد).
+    # [v2] All three models on the "same" shared test set with the same kind of bootstrap CI (before, GRU-D was drawn with the CI
+    # of the mean of 20 seeds and Transformer from an old JSON).
     lg, gr, tf = _load(f"{RES}/lgbm_cv_results.json"), _load(f"{RES}/grud_results.json"), _load(f"{RES}/transformer_results.json")
     if not (lg and gr and tf):
-        print("  [fig1] رد شد (فایل ناقص)"); return
+        print("  [fig1] skipped (incomplete file)"); return
     models = ["LightGBM", "GRU-D", "Transformer"]
     src = [lg, gr, tf]
     roc = [d["test"]["roc_auc"] for d in src]
@@ -80,7 +80,7 @@ def fig1_models():
     print("  [fig1]  Comparison of models (ROC/PR-AUC)")
 
 
-# ── Fig 2 & 8: نیاز به مدل (ROC/PR + calibration) ─────────────
+# ── Fig 2 & 8: need the model (ROC/PR + calibration) ─────────────
 def _grud_probs():
     import keras
     from grud_model import GRUDCell  # noqa
@@ -111,7 +111,7 @@ def fig2_curves(y, prob):
     axes[1].set_xlabel("Recall"); axes[1].set_ylabel("Precision")
     axes[1].set_title("Precision–Recall — GRU-D"); axes[1].legend(frameon=False)
     fig.savefig(f"{FIG}/fig2_roc_pr.png"); plt.close(fig)
-    print("  [fig2] ✓ منحنی ROC/PR")
+    print("  [fig2] ✓ ROC/PR curve")
 
 
 def fig8_calibration(y, prob, bins=10):
@@ -131,14 +131,14 @@ def fig8_calibration(y, prob, bins=10):
     ax.set_xlabel("Predicted probability"); ax.set_ylabel("Observed frequency")
     ax.set_title("Calibration / reliability — GRU-D"); ax.legend(frameon=False)
     fig.savefig(f"{FIG}/fig8_calibration.png"); plt.close(fig)
-    print("  [fig8] ✓ کالیبراسیون")
+    print("  [fig8] ✓ calibration")
 
 
 # ── Fig 3: agreement matrix ───────────────────────────────────
 def fig3_agreement():
     p = f"{XAI}/agreement_matrix.csv"
     if not os.path.exists(p):
-        print("  [fig3] رد شد"); return
+        print("  [fig3] skipped"); return
     df = pd.read_csv(p, index_col=0)
     fig, ax = plt.subplots(figsize=(6, 5))
     im = ax.imshow(df.values, cmap="viridis", vmin=0.5, vmax=1.0)
@@ -159,7 +159,7 @@ def fig3_agreement():
 def fig4_sanity():
     s = _load(f"{XAI}/sanity.json")
     if not s:
-        print("  [fig4] رد شد"); return
+        print("  [fig4] skipped"); return
     methods = list(s["full_randomization_similarity"].keys())
     full = [s["full_randomization_similarity"][m] for m in methods]
     data = [s["data_randomization_similarity"][m] for m in methods]
@@ -180,7 +180,7 @@ def fig4_sanity():
 def fig5_faithfulness():
     f = _load(f"{XAI}/faithfulness.json")
     if not f:
-        print("  [fig5] رد شد"); return
+        print("  [fig5] skipped"); return
     methods = list(f["per_method"].keys())
     metrics = ["deletion_aopc", "insertion_aopc", "comprehensiveness", "faithfulness_corr"]
     labels = ["Deletion", "Insertion", "Compreh.", "Faith-corr"]
@@ -201,7 +201,7 @@ def fig5_faithfulness():
 def fig6_hypothesis():
     px = _load(f"{XAI}/per_patient_xai.json"); ms = _load(f"{RES}/multiseed_summary.json")
     if not (px and ms):
-        print("  [fig6] رد شد"); return
+        print("  [fig6] skipped"); return
     agr = np.array([p["xai_agreement"] for p in px["patients"] if p["xai_agreement"] is not None])
     unc = np.array([p["uncertainty_std"] for p in px["patients"] if p["xai_agreement"] is not None])
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.3))
@@ -223,14 +223,14 @@ def fig6_hypothesis():
     axes[1].set_ylabel(f"Correlation over {K} seeds")
     axes[1].set_title("Stability across seeds")
     fig.savefig(f"{FIG}/fig6_hypothesis.png"); plt.close(fig)
-    print("  [fig6] ✓ فرضیه")
+    print("  [fig6] ✓ hypothesis")
 
 
 # ── Fig 7: TreeSHAP importance + cross-model ──────────────────
 def fig7_treeshap():
     p = f"{XAI}/treeshap_feature_importance.csv"; tj = _load(f"{XAI}/treeshap_lgbm.json")
     if not os.path.exists(p):
-        print("  [fig7] رد شد"); return
+        print("  [fig7] skipped"); return
     df = pd.read_csv(p).head(10).iloc[::-1]
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.3))
     axes[0].barh(df["feature"], df["treeshap_importance"], color=C["lgbm"])
@@ -261,12 +261,12 @@ def run():
         if yp is not None:
             y, p_det, p_mc = yp
             fig2_curves(y, p_det)
-            # [v2] کالیبراسیون روی همان احتمال‌های قطعی که جدول ۲، ROC و confusion از آن‌ها
-            # ساخته شده‌اند (قبلاً روی میانگین MC-dropout ِ غیرقابل‌تکرار بود).
+            # [v2] Calibration on the same deterministic probabilities from which Table 2, ROC and confusion
+            # are built (before, it used the non-reproducible MC-dropout mean).
             fig8_calibration(y, p_det)
     except Exception as e:
-        print(f"  [fig2/8] رد شد: {e}")
-    print(f"\n  ✅ نمودارها در {FIG}/")
+        print(f"  [fig2/8] skipped: {e}")
+    print(f"\n  ✅ Figures in {FIG}/")
 
 
 if __name__ == "__main__":

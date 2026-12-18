@@ -2,30 +2,30 @@
 Release v2.2 (2026-10-17) | this file last changed in v2.1
 lgbm_baseline.py — File 2/N
 ==================================================================
-Baseline قویِ LightGBM برای مسئلهٔ «پیشرفت به دمانس».
+Strong LightGBM baseline for the "progression to dementia" problem.
 
-چرا این فایل حیاتی است:
-  روی دادهٔ بالینیِ کوچک و جدولی، gradient boosting اغلب از شبکه‌های
-  عمیق بهتر عمل می‌کند. بدون این baseline، هر ادعای برتریِ مدل عمیق
-  بی‌اعتبار است و داور رد می‌کند. این فایل عددِ مرجع را می‌سازد که
-  GRU-D و بقیه باید از آن جلو بزنند.
+Why this file is essential:
+  On small tabular clinical data, gradient boosting often performs better than deep
+  networks. Without this baseline, any claim that the deep model is better
+  is not valid and a reviewer will reject it. This file builds the reference number that
+  GRU-D and the other models must beat.
 
-روش:
-  - هر بیمار → یک بردار ویژگیِ تجمیع‌شده (last / mean / slope / نرخ گمشدگی).
-  - LightGBM گمشدگی (NaN) را بومی هندل می‌کند → بدون imputation، بدون نشتی.
-  - ارزیابی سخت‌گیرانه:
-      * Repeated Stratified K-Fold روی train (میانگین ± انحراف).
-      * ارزیابی نهایی روی test کنارگذاشته‌شده با فاصلهٔ اطمینان bootstrap.
-  - متریک‌ها متناسب با عدم‌توازن: ROC-AUC, PR-AUC, balanced acc,
+Method:
+  - Each patient → one aggregated feature vector (last / mean / slope / missingness rate).
+  - LightGBM handles missingness (NaN) natively → no imputation, no leakage.
+  - Strict evaluation:
+      * Repeated Stratified K-Fold on train (mean ± SD).
+      * Final evaluation on the held-out test set with bootstrap confidence intervals.
+  - Metrics suited to class imbalance: ROC-AUC, PR-AUC, balanced acc,
     F1, MCC, sensitivity, specificity.
 
-این فایل از oasis_prognosis_data.py (فایل ۱) استفاده می‌کند و باید
-کنار آن در ریشهٔ پروژه باشد.
+This file uses oasis_prognosis_data.py (file 1) and must be
+next to it in the project root.
 
-خروجی‌ها (در results/):
-  - lgbm_cv_results.json     نتایج CV و test
+Outputs (in results/):
+  - lgbm_cv_results.json     CV and test results
   - lgbm_feature_importance.csv
-  - lgbm_model.txt           مدل ذخیره‌شده
+  - lgbm_model.txt           saved model
 """
 
 from __future__ import annotations
@@ -51,23 +51,23 @@ RESULTS_DIR = "results"
 
 
 # ==================================================================
-# ساخت ویژگی‌های تجمیع‌شدهٔ هر بیمار (با حفظ NaN برای LightGBM)
+# Build the aggregated features of each patient (NaN kept for LightGBM)
 # ==================================================================
 
 def build_tabular_features(ds: PrognosisDataset
                            ) -> Tuple[np.ndarray, List[str]]:
     """
-    برای هر بیمار و هر ویژگی f، چهار آماره از ویزیت‌های *مشاهده‌شده* می‌سازد:
-      last_f   : آخرین مقدار مشاهده‌شده      (NaN اگر هرگز مشاهده نشده)
-      mean_f   : میانگین مقادیر مشاهده‌شده    (NaN اگر هرگز)
-      slope_f  : [v2] (آخرین − اولین مشاهده‌شده) / (فاصلهٔ زمانی به سال) — نرخ تغییر سالانه
-                 (0 اگر فقط یک مشاهده، NaN اگر هیچ). نسخهٔ قبل بر زمان تقسیم نمی‌کرد،
-                 پس slope با طول پنجره مخلوط می‌شد؛ مثلاً Age__slope دقیقاً برابر طول
-                 پنجرهٔ ورودی بود (یک میان‌بُر وابسته به طراحی برچسب).
-      miss_f   : نرخ گمشدگی روی ویزیت‌های معتبر (0..1) — این هرگز NaN نیست
-    به‌علاوهٔ seqlen به‌عنوان یک ویژگیِ بیمار.
+    For each patient and each feature f, builds four statistics from the *observed* visits:
+      last_f   : last observed value          (NaN if never observed)
+      mean_f   : mean of the observed values  (NaN if never)
+      slope_f  : [v2] (last − first observed) / (time gap in years): annual rate of change
+                 (0 if only one observation, NaN if none). The earlier version did not divide by time,
+                 so the slope was mixed with the window length; for example Age__slope was exactly equal
+                 to the input window length (a shortcut that depends on the label design).
+      miss_f   : missingness rate over the valid visits (0..1); this is never NaN
+    plus seqlen as a patient feature.
 
-    NaN عمداً حفظ می‌شود؛ LightGBM آن را بومی مدیریت می‌کند (بدون نشتی).
+    NaN is kept on purpose; LightGBM handles it natively (no leakage).
     """
     N, T, F = ds.values.shape
     names = ds.feature_names
@@ -81,7 +81,7 @@ def build_tabular_features(ds: PrognosisDataset
 
     for i in range(N):
         sl = int(ds.seqlen[i])
-        # timestepهای معتبر در انتهای توالی قرار دارند (pre-padding)
+        # The valid timesteps are at the end of the sequence (pre-padding)
         valid_t = np.arange(T - sl, T)
         row = []
         for f in range(F):
@@ -109,18 +109,18 @@ def build_tabular_features(ds: PrognosisDataset
 
 
 # ==================================================================
-# متریک‌ها
+# Metrics
 # ==================================================================
 
 def binary_metrics(y_true: np.ndarray, y_prob: np.ndarray,
                    threshold: float = 0.5) -> Dict[str, float]:
-    """متریک‌های مناسب کلاس نامتوازن برای مسئلهٔ دودویی."""
+    """Metrics suited to an imbalanced class for the binary problem."""
     y_pred = (y_prob >= threshold).astype(int)
     tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
     specificity = tn / (tn + fp) if (tn + fp) > 0 else 0.0
     return {
         "roc_auc": float(roc_auc_score(y_true, y_prob)),
-        "pr_auc": float(average_precision_score(y_true, y_prob)),  # AP کلاس مثبت
+        "pr_auc": float(average_precision_score(y_true, y_prob)),  # AP of the positive class
         "balanced_accuracy": float(balanced_accuracy_score(y_true, y_pred)),
         "f1": float(f1_score(y_true, y_pred, zero_division=0)),
         "mcc": float(matthews_corrcoef(y_true, y_pred)),
@@ -132,14 +132,14 @@ def binary_metrics(y_true: np.ndarray, y_prob: np.ndarray,
 def bootstrap_ci(y_true: np.ndarray, y_prob: np.ndarray,
                  metric: str = "roc_auc", n_boot: int = 1000,
                  seed: int = 42) -> Tuple[float, float, float]:
-    """فاصلهٔ اطمینان ۹۵٪ bootstrap برای یک متریک threshold-free."""
+    """95% bootstrap confidence interval for a threshold-free metric."""
     rng = np.random.default_rng(seed)
     n = len(y_true)
     fn = roc_auc_score if metric == "roc_auc" else average_precision_score
     vals = []
     for _ in range(n_boot):
         idx = rng.integers(0, n, n)
-        if len(np.unique(y_true[idx])) < 2:   # هر دو کلاس لازم است
+        if len(np.unique(y_true[idx])) < 2:   # both classes are needed
             continue
         vals.append(fn(y_true[idx], y_prob[idx]))
     vals = np.array(vals)
@@ -149,7 +149,7 @@ def bootstrap_ci(y_true: np.ndarray, y_prob: np.ndarray,
 
 
 # ==================================================================
-# مدل
+# Model
 # ==================================================================
 
 def make_lgbm(scale_pos_weight: float):
@@ -161,10 +161,10 @@ def make_lgbm(scale_pos_weight: float):
         max_depth=-1,
         min_child_samples=20,
         subsample=0.8,
-        subsample_freq=1,      # [v2] بدون این، subsample=0.8 در LightGBM هیچ اثری نداشت
+        subsample_freq=1,      # [v2] without this, subsample=0.8 had no effect in LightGBM
         colsample_bytree=0.8,
         reg_lambda=1.0,
-        scale_pos_weight=scale_pos_weight,   # جبران عدم‌توازن
+        scale_pos_weight=scale_pos_weight,   # compensates for class imbalance
         random_state=RANDOM_STATE,
         n_jobs=-1,
         verbosity=-1,
@@ -172,7 +172,7 @@ def make_lgbm(scale_pos_weight: float):
 
 
 # ==================================================================
-# ارزیابی repeated CV روی train
+# Repeated CV evaluation on train
 # ==================================================================
 
 def repeated_cv(X: pd.DataFrame, y: np.ndarray,
@@ -194,7 +194,7 @@ def repeated_cv(X: pd.DataFrame, y: np.ndarray,
 
 
 # ==================================================================
-# اجرا
+# Run
 # ==================================================================
 
 def run(csv_path: str):
@@ -209,21 +209,21 @@ def run(csv_path: str):
     X_te = pd.DataFrame(X_te, columns=col_names)
     y_tr, y_te = tr.y, te.y
 
-    print(f"\n  ویژگی‌های تجمیع‌شده: {X_tr.shape[1]} ستون "
-          f"(۴ آماره × {len(ds.feature_names)} + seqlen)")
-    print(f"  NaN در X_train: {int(np.isnan(X_tr.values).sum())} "
-          f"(عمدی — LightGBM بومی هندل می‌کند)")
+    print(f"\n  Aggregated features: {X_tr.shape[1]} columns "
+          f"(4 statistics × {len(ds.feature_names)} + seqlen)")
+    print(f"  NaN in X_train: {int(np.isnan(X_tr.values).sum())} "
+          f"(on purpose: LightGBM handles it natively)")
 
-    # ── Repeated CV روی train ──
-    print("\n── Repeated Stratified 5-Fold × 5 روی train ──")
+    # ── Repeated CV on train ──
+    print("\n── Repeated Stratified 5-Fold × 5 on train ──")
     cv = repeated_cv(X_tr, y_tr)
     s = cv["summary"]
     for k in ["roc_auc", "pr_auc", "balanced_accuracy", "f1", "mcc",
               "sensitivity", "specificity"]:
         print(f"    {k:18s}: {s[k+'_mean']:.3f} ± {s[k+'_std']:.3f}")
 
-    # ── آموزش روی کل train، ارزیابی روی test ──
-    print("\n── ارزیابی نهایی روی test کنارگذاشته‌شده ──")
+    # ── Training on all of train, evaluation on test ──
+    print("\n── Final evaluation on the held-out test set ──")
     spw = float((y_tr == 0).sum() / max((y_tr == 1).sum(), 1))
     clf = make_lgbm(spw)
     clf.fit(X_tr, y_tr)
@@ -239,18 +239,18 @@ def run(csv_path: str):
     for k in ["balanced_accuracy", "f1", "mcc", "sensitivity", "specificity"]:
         print(f"    {k:18s}: {test_m[k]:.3f}")
 
-    # ── اهمیت ویژگی‌ها (gain) ──
+    # ── Feature importance (gain) ──
     imp = pd.DataFrame({
         "feature": col_names,
         "gain_importance": clf.booster_.feature_importance(importance_type="gain"),
     }).sort_values("gain_importance", ascending=False)
     imp.to_csv(os.path.join(RESULTS_DIR, "lgbm_feature_importance.csv"),
                index=False)
-    print("\n  Top-8 ویژگی (gain):")
+    print("\n  Top-8 features (gain):")
     for _, r in imp.head(8).iterrows():
         print(f"    {r['feature']:28s}: {r['gain_importance']:.0f}")
 
-    # ── ذخیره ──
+    # ── Save ──
     clf.booster_.save_model(os.path.join(RESULTS_DIR, "lgbm_model.txt"))
     out = {
         "cv": cv["summary"],
@@ -267,7 +267,7 @@ def run(csv_path: str):
               encoding="utf-8") as f:
         json.dump(out, f, indent=2, ensure_ascii=False)
 
-    print(f"\n  ✅ ذخیره شد در {RESULTS_DIR}/  "
+    print(f"\n  ✅ Saved in {RESULTS_DIR}/  "
           f"(lgbm_cv_results.json, lgbm_feature_importance.csv, lgbm_model.txt)")
     return out
 

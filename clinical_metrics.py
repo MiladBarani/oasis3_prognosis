@@ -1,18 +1,18 @@
 """
 Release v2.2 (2026-10-17) | this file last changed in v2.1
-clinical_metrics.py — کالیبراسیون و DCA برای مقاله  [v2.1]
+clinical_metrics.py: calibration and DCA for the paper  [v2.1]
 ==================================================================
-اعداد بخش 5.1b مقاله (ECE، Brier، میانگین احتمال، net benefit) قبلاً در هیچ JSONی
-ذخیره نمی‌شدند. این اسکریپت آن‌ها را از احتمال‌های ذخیره‌شدهٔ هر سه مدل روی
-test مشترک (results/artifacts/test_probs.npz از confusion_consistent.py) حساب می‌کند
-و شکل ترکیبی کالیبراسیون + DCA (شکل ۳ مقاله) را از دو شکل موجود می‌سازد.
+The numbers of paper section 5.1b (ECE, Brier, mean probability, net benefit) were not
+saved in any JSON before. This script computes them from the saved probabilities of all three
+models on the shared test set (results/artifacts/test_probs.npz from confusion_consistent.py)
+and builds the combined calibration + DCA figure (paper Figure 3) from the two existing figures.
 
-ECE دقیقاً مثل fig8_calibration در make_figures.py: ۱۰ بازهٔ هم‌عرض.
-DCA دقیقاً مثل s4_dca در make_figures_extended.py.
+ECE exactly as fig8_calibration in make_figures.py: 10 equal-width bins.
+DCA exactly as s4_dca in make_figures_extended.py.
 
-اجرا:
+Run:
     python clinical_metrics.py [results]
-خروجی‌ها:
+Outputs:
     results/clinical_metrics.json
     results/figures/Fig_3_calibration_dca.png
 """
@@ -57,7 +57,7 @@ def treat_all(y, pt):
 
 
 def compose_fig3(results: str):
-    """شکل ۳ مقاله: fig8_calibration (A) و ext_s4_dca (B) کنار هم با برچسب پررنگ."""
+    """Paper Figure 3: fig8_calibration (A) and ext_s4_dca (B) side by side with bold labels."""
     from PIL import Image, ImageDraw, ImageFont
     from matplotlib import font_manager
     fig_dir = os.path.join(results, "figures")

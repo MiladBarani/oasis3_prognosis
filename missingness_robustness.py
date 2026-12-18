@@ -2,25 +2,25 @@
 Release v2.2 (2026-10-17) | this file last changed in v2.1
 missingness_robustness.py — File 12/N
 ==================================================================
-آزمونِ مقاومت در برابر «informative missingness».
+Robustness test against "informative missingness".
 
-SHAP نشان داد ویژگی‌های __missrate جزو مهم‌ترین پیش‌بینی‌کننده‌ها هستند.
-این یعنی مدل ممکن است الگوی گمشدگی (که می‌تواند آرتیفکتِ سایت/پروتکل
-باشد) را یاد بگیرد، نه فقط مقادیر بالینی. این اسکریپت LightGBM را در
-سه پیکربندی روی K seed آموزش می‌دهد و عملکرد را مقایسه می‌کند:
+SHAP showed that the __missrate features are among the most important predictors.
+This means that the model may learn the missingness pattern (which can be a site/protocol
+artifact), not only the clinical values. This script trains LightGBM in
+three configurations over K seeds and compares the performance:
 
-  full         : همهٔ ویژگی‌ها (last/mean/slope/missrate + seqlen)
-  no_missrate  : بدون missrate (کنترلِ گمشدگیِ صریح)
-  values_only  : فقط last و mean (مقادیر بالینیِ خام؛ بدون slope/missrate/seqlen)
+  full         : all features (last/mean/slope/missrate + seqlen)
+  no_missrate  : without missrate (control for explicit missingness)
+  values_only  : only last and mean (raw clinical values; no slope/missrate/seqlen)
 
-تفسیر:
-  اگر no_missrate ≈ full → سیگنال عمدتاً بالینی است (خیال راحت).
-  اگر no_missrate ≪ full → مدل به الگوی گمشدگی تکیه دارد (باید بحث شود).
+Interpretation:
+  If no_missrate ≈ full → the signal is mainly clinical (no concern).
+  If no_missrate ≪ full → the model relies on the missingness pattern (must be discussed).
 
-اجرا:
+Run:
     python missingness_robustness.py data\\integrated_data.csv 10
 
-خروجی: results/missingness_robustness.json , results/figures/ext_s7_missingness_robustness.png
+Output: results/missingness_robustness.json , results/figures/ext_s7_missingness_robustness.png
 """
 
 from __future__ import annotations
@@ -47,17 +47,17 @@ BASE_SEED = 42
 CONFIGS = {
     "full":        lambda c: True,
     "no_missrate": lambda c: not c.endswith("__missrate"),
-    # کنترلِ نشتیِ طراحی: seqlen با برچسب همبسته است (مثبت‌ها فقط ویزیت‌های
-    # قبل از دمانس را دارند). این config هم missrate و هم seqlen را حذف می‌کند
-    # تا ببینیم مدل به آرتیفکتِ طولِ توالی تکیه دارد یا نه.
-    # [v2] علاوه بر seqlen، ستون‌هایی که طول پنجرهٔ ورودی را رمزگذاری می‌کنند هم حذف
-    # می‌شوند: Age__slope (در نسخهٔ قبل دقیقاً = طول پنجره) و Age__last (= سن ابتدا + طول پنجره).
+    # Design-leakage control: seqlen is correlated with the label (positives have only the visits
+    # before dementia). This config removes both missrate and seqlen
+    # to see whether the model relies on the sequence-length artifact.
+    # [v2] Besides seqlen, the columns that encode the input window length are also
+    # removed: Age__slope (in the earlier version exactly = window length) and Age__last (= start age + window length).
     "no_leak":     lambda c: ((not c.endswith("__missrate")) and c != "__seqlen"
                               and c not in WINDOW_LENGTH_COLS),
     "values_only": lambda c: ((c.endswith("__last") or c.endswith("__mean"))
                               and c not in WINDOW_LENGTH_COLS),
-    # [v2] حذف کامل اطلاعات گمشدگی: همان values_only ولی NaNها با میانهٔ train پر می‌شوند،
-    # چون LightGBM از خودِ الگوی NaN («هرگز مشاهده نشده») هم یاد می‌گیرد.
+    # [v2] Full removal of missingness information: the same as values_only, but NaNs are filled with the train median,
+    # because LightGBM also learns from the NaN pattern itself ("never observed").
     "no_missing_info": lambda c: ((c.endswith("__last") or c.endswith("__mean"))
                                   and c not in WINDOW_LENGTH_COLS),
 }
@@ -72,7 +72,7 @@ def select(cols, keep):
 def run(csv_path: str, K: int = 10):
     os.makedirs(FIG, exist_ok=True)
     ds = build_prognosis_dataset(csv_path, verbose=False)
-    print(f"  دیتاست: N={len(ds)} | {K} seed | سه پیکربندی\n")
+    print(f"  Dataset: N={len(ds)} | {K} seeds | three configurations\n")
 
     per = {name: {"roc": [], "pr": []} for name in CONFIGS}
     ncols = {}
@@ -91,7 +91,7 @@ def run(csv_path: str, K: int = 10):
             ncols[name] = len(use)
             A_tr, A_te = Xtr[use], Xte[use]
             if name in IMPUTE_CONFIGS:
-                med = A_tr.median()                      # فقط از train
+                med = A_tr.median()                      # from train only
                 A_tr = A_tr.fillna(med); A_te = A_te.fillna(med)
             clf = make_lgbm(spw)
             clf.fit(A_tr, tr.y)
@@ -105,7 +105,7 @@ def run(csv_path: str, K: int = 10):
         v = np.array(vals); mean = v.mean()
         sd = v.std(ddof=1) if len(v) > 1 else 0.0
         half = student_t.ppf(0.975, len(v) - 1) * sd / np.sqrt(len(v)) if len(v) > 1 else 0.0
-        # [v2] اصلاح Nadeau–Bengio برای splitهای تکراریِ هم‌پوشان (test/train = 0.3/0.7)
+        # [v2] Nadeau-Bengio correction for overlapping repeated splits (test/train = 0.3/0.7)
         half_nb = (student_t.ppf(0.975, len(v) - 1) * sd * np.sqrt(1 / len(v) + 0.3 / 0.7)
                    if len(v) > 1 else 0.0)
         return {"mean": float(mean), "std": float(sd),
@@ -119,36 +119,36 @@ def run(csv_path: str, K: int = 10):
                for name in CONFIGS}
 
     print("\n  " + "=" * 56)
-    print(f"  {'پیکربندی':14s} {'#ویژگی':>7s} {'ROC-AUC (95% CI)':>26s}")
+    print(f"  {'Configuration':14s} {'#Features':>7s} {'ROC-AUC (95% CI)':>26s}")
     for name in CONFIGS:
         r = summary[name]["roc_auc"]
         print(f"  {name:14s} {summary[name]['n_features']:>7d}   "
               f"{r['mean']:.3f} [{r['ci95'][0]:.3f}, {r['ci95'][1]:.3f}]")
 
     drop = summary["full"]["roc_auc"]["mean"] - summary["no_missrate"]["roc_auc"]["mean"]
-    print(f"\n  افتِ AUC با حذفِ missrate: {drop:+.3f}")
+    print(f"\n  AUC drop when missrate is removed: {drop:+.3f}")
     if drop < 0.01:
-        print("  → حذفِ missrate تقریباً بی‌اثر است: سیگنال عمدتاً بالینی. ✅")
+        print("  → Removing missrate has almost no effect: the signal is mainly clinical. ✅")
     elif drop < 0.03:
-        print("  → افتِ کوچک: missingness نقشِ ثانوی دارد.")
+        print("  → Small drop: missingness has a secondary role.")
     else:
-        print("  → افتِ محسوس: مدل به الگوی گمشدگی تکیه دارد (در Limitations بحث شود).")
+        print("  → Clear drop: the model relies on the missingness pattern (discuss in Limitations).")
 
-    # افتِ ناشی از حذفِ seqlen (کنترلِ نشتیِ طراحی)
+    # Drop caused by removing seqlen (design-leakage control)
     drop_leak = (summary["no_missrate"]["roc_auc"]["mean"]
                  - summary["no_leak"]["roc_auc"]["mean"])
-    print(f"  افتِ اضافیِ AUC با حذفِ seqlen و ستون‌های طول پنجره (روی no_missrate): {drop_leak:+.3f}")
+    print(f"  Additional AUC drop when seqlen and the window-length columns are removed (on no_missrate): {drop_leak:+.3f}")
     if drop_leak < 0.01:
-        print("  → seqlen به‌تنهایی shortcut نیست: خیال راحت. ✅")
+        print("  → seqlen alone is not a shortcut: no concern. ✅")
     elif drop_leak < 0.03:
-        print("  → seqlen نقشِ کوچکی دارد: در Limitations اشاره شود.")
+        print("  → seqlen has a small role: mention it in Limitations.")
     else:
-        print("  → seqlen یک shortcutِ محسوس است: مدل تا حدی از آرتیفکتِ طراحی "
-              "استفاده می‌کند (باید در Limitations صریح بحث شود).")
+        print("  → seqlen is a clear shortcut: the model partly uses the design artifact "
+              "(must be discussed explicitly in Limitations).")
 
-    # [v2] افت با حذف کامل اطلاعات گمشدگی (missrate + seqlen + الگوی NaN)
+    # [v2] Drop with full removal of missingness information (missrate + seqlen + NaN pattern)
     drop_mi = summary["full"]["roc_auc"]["mean"] - summary["no_missing_info"]["roc_auc"]["mean"]
-    print(f"  افتِ AUC با حذفِ کاملِ اطلاعات گمشدگی (بدون NaN، بدون missrate/seqlen): {drop_mi:+.3f}")
+    print(f"  AUC drop with full removal of missingness information (no NaN, no missrate/seqlen): {drop_mi:+.3f}")
 
     with open(os.path.join(RESULTS, "missingness_robustness.json"), "w",
               encoding="utf-8") as f:
@@ -159,7 +159,7 @@ def run(csv_path: str, K: int = 10):
                    "window_length_cols_removed_in_no_leak": sorted(WINDOW_LENGTH_COLS)}, f,
                   indent=2, ensure_ascii=False)
 
-    # ── نمودار ──
+    # ── Figure ──
     names = list(CONFIGS.keys())
     nconf = len(names)
     means = [summary[n]["roc_auc"]["mean"] for n in names]
@@ -180,12 +180,12 @@ def run(csv_path: str, K: int = 10):
     ax.set_title(f"Missingness robustness — LightGBM ({K} seeds)")
     ax.grid(axis="y", alpha=0.25); ax.set_axisbelow(True)
     fig.tight_layout(); fig.savefig(f"{FIG}/ext_s7_missingness_robustness.png", dpi=300)  # [v2] 300 dpi; plt.close(fig)
-    print(f"\n  ✅ ذخیره شد: {RESULTS}/missingness_robustness.json , "
+    print(f"\n  ✅ Saved: {RESULTS}/missingness_robustness.json , "
           f"{FIG}/ext_s7_missingness_robustness.png")
     return summary
 
 
 if __name__ == "__main__":
     csv = sys.argv[1] if len(sys.argv) > 1 else os.path.join("data", "integrated_data_rebuilt.csv")
-    K = int(sys.argv[2]) if len(sys.argv) > 2 else 20   # [v2] پیش‌فرض ۲۰ مطابق مقاله
+    K = int(sys.argv[2]) if len(sys.argv) > 2 else 20   # [v2] default 20, as in the paper
     run(csv, K)

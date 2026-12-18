@@ -1,31 +1,31 @@
 """
 Release v2.2 (2026-10-17) | this file last changed in v2.1
-triax_multiseed.py — گامِ ۳: Axis 2 و Axis 3 روی چند seed
+triax_multiseed.py: step 3: Axis 2 and Axis 3 over several seeds
 ==================================================================
-برای هر seed، دقیقاً مثلِ multi_seed_experiment.py:
+For each seed, exactly as in multi_seed_experiment.py:
     split (patient_level_split, test_size=0.3, random_state=seed)
-    → استانداردسازی فقط روی train → آموزشِ GRU-D (train_one, seed=seed)
-سپس روی test همان seed:
-    Axis 2 (sanity):       randomized_like + all_methods از sanity_grud.py
-                           (همان ۵ seedِ تصادفی‌سازی: 123, 321, 777, 999, 2024)
+    → standardization only on train → GRU-D training (train_one, seed=seed)
+Then on the test set of the same seed:
+    Axis 2 (sanity):       randomized_like + all_methods from sanity_grud.py
+                           (the same 5 randomization seeds: 123, 321, 777, 999, 2024)
     Axis 3 (faithfulness): deletion_aopc, insertion_aopc, comprehensiveness,
-                           sufficiency از faithfulness_grud.py (k = round(0.2·F) = 4)
-    → S_m = Del + Ins + Compr − Suff ،  ρ(π_san, π_faith) ،  وارونگیِ خانواده‌ای
+                           sufficiency from faithfulness_grud.py (k = round(0.2·F) = 4)
+    → S_m = Del + Ins + Compr − Suff ,  ρ(π_san, π_faith) ,  family-level reversal
 
-هیچ فایلِ موجودی تغییر نمی‌کند.
+No existing file changes.
 
-ایمنی:
-  - بعد از هر seed نتیجه ذخیره می‌شود؛ اجرای دوباره seedهای تمام‌شده را رد می‌کند.
-  - ROC-AUC هر seed (MC-dropout mean، مثلِ multi_seed_experiment) با
-    results/multiseed_summary.json مقایسه می‌شود.
-  - seed 42 همان split/آموزشِ مدلِ نمایندهٔ مقاله است؛ با sanity.json و
-    faithfulness.json مقایسه می‌شود (به‌خاطرِ non-determinismِ backend،
-    انتظارِ برابریِ دقیق نداریم).
+Safety:
+  - The result is saved after each seed; a new run skips the finished seeds.
+  - The ROC-AUC of each seed (MC-dropout mean, as in multi_seed_experiment) is compared with
+    results/multiseed_summary.json.
+  - Seed 42 is the same split/training as the representative model of the paper; it is compared with sanity.json and
+    faithfulness.json (because of backend non-determinism,
+    we do not expect exact equality).
 
-اجرا (در ریشهٔ پروژه، کنارِ xai_grud.py):
+Run (in the project root, next to xai_grud.py):
     python triax_multiseed.py data\\integrated_data.csv 5
 
-خروجی: results/xai/triax_multiseed.json
+Output: results/xai/triax_multiseed.json
 """
 
 from __future__ import annotations
@@ -55,8 +55,8 @@ from faithfulness_grud import (deletion_aopc, insertion_aopc, comprehensiveness,
 RESULTS_DIR = os.path.join(BASE_DIR, "results")
 XAI_DIR = os.path.join(RESULTS_DIR, "xai")
 OUT_PATH = os.path.join(XAI_DIR, "triax_multiseed.json")
-BASE_SEED = 42                                  # همان multi_seed_experiment.py
-RAND_SEEDS = [123, 321, 777, 999, 2024]         # همان sanity_grud.py
+BASE_SEED = 42                                  # same as multi_seed_experiment.py
+RAND_SEEDS = [123, 321, 777, 999, 2024]         # same as sanity_grud.py
 PURE_GRADIENT = ("saliency", "smoothgrad")
 INPUT_WEIGHTED = ("grad_input", "integrated_gradients")
 
@@ -87,17 +87,17 @@ def one_seed(ds, seed):
     y = te.y.astype(int)
     k = max(1, int(round(TOPK_FRAC * F)))
 
-    print("    آموزشِ GRU-D...")
+    print("    Training GRU-D...")
     model = train_one(Xtr, tr.y, T, F, seed=seed)
     auc_det = float(roc_auc_score(y, predict_prob(model, Xte)))
     auc_mc = float(roc_auc_score(y, mc_dropout(model, Xte, n=50, seed=seed)["mean"]))
 
-    print("    توضیح‌های مدلِ اصلی...")
+    print("    Explanations of the original model...")
     orig = all_methods(model, Xte, F)
     p_full = predict_prob(model, Xte)
     obs = observed_features(Xte, F)      # [v2]
 
-    print("    Axis 2 (۵ مدلِ تصادفی)...")
+    print("    Axis 2 (5 random models)...")
     acc = {m: [] for m in METHODS}
     for s in RAND_SEEDS:
         rand = randomized_like(model, T, F, seed=s)
@@ -155,18 +155,18 @@ def load_json(p):
 
 def run(csv_path, K):
     os.makedirs(XAI_DIR, exist_ok=True)
-    print(f"  پوشهٔ پروژه : {BASE_DIR}")
-    print(f"  خروجی       : {OUT_PATH}")
+    print(f"  Project folder : {BASE_DIR}")
+    print(f"  Output         : {OUT_PATH}")
     seeds = [BASE_SEED + s for s in range(K)]
 
     state = load_json(OUT_PATH) or {"per_seed": []}
     done = {r["seed"] for r in state["per_seed"]}
     if done:
-        print(f"  ادامهٔ اجرای قبلی — seedهای تمام‌شده: {sorted(done)}")
+        print(f"  Continuing the earlier run: finished seeds: {sorted(done)}")
 
     ds = build_prognosis_dataset(csv_path, verbose=False)
     ms = load_json(os.path.join(RESULTS_DIR, "multiseed_summary.json"))
-    # [v2] تطبیق بر اساس شمارهٔ seed (نه موقعیت در لیست)
+    # [v2] Matching by seed number (not by position in the list)
     ms_auc = ({r.get("seed", BASE_SEED + i): r["roc_auc"] for i, r in enumerate(ms["per_seed"])}
               if ms else {})
 
@@ -178,7 +178,7 @@ def run(csv_path, K):
         r["roc_auc_mc_in_multiseed_summary"] = ms_auc.get(s)
         state["per_seed"].append(r)
         state["per_seed"].sort(key=lambda x: x["seed"])
-        # [v2] فقط seedهای درخواست‌شده در این اجرا تجمیع می‌شوند
+        # [v2] Only the seeds requested in this run are aggregated
         state["aggregate"] = aggregate([x for x in state["per_seed"] if x["seed"] in seeds])
         json.dump(state, open(OUT_PATH, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
         ref = ms_auc.get(s)
@@ -186,7 +186,7 @@ def run(csv_path, K):
         print(f"    ρ={r['rho']:+.2f}  family={r['family_reversal']}  "
               f"AUC(MC)={r['roc_auc_mc']:.3f} (multiseed_summary: {ref_s})  [{r['minutes']} min]")
 
-    # ── کنترلِ seed 42 با مدلِ نمایندهٔ مقاله ──
+    # ── Check of seed 42 against the representative model of the paper ──
     san = load_json(os.path.join(XAI_DIR, "sanity.json"))
     fai = load_json(os.path.join(XAI_DIR, "faithfulness.json"))
     r42 = next((r for r in state["per_seed"] if r["seed"] == 42), None)
@@ -200,29 +200,29 @@ def run(csv_path, K):
         json.dump(state, open(OUT_PATH, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
 
     if not state["per_seed"]:
-        sys.exit("  ❌ هیچ seedی اجرا نشد.")
+        sys.exit("  ❌ No seed was run.")
     a = state["aggregate"]
     print("\n  " + "=" * 64)
-    print(f"  جمع‌بندیِ {a['K']} seed")
-    print(f"    ρ هر seed         : {[round(v, 2) for v in a['rho_values']]}")
-    print(f"    ρ میانگین ± SD    : {a['rho_mean']:+.2f} ± {a['rho_sd']:.2f}   (بازه {a['rho_min']:+.2f} تا {a['rho_max']:+.2f})")
-    print(f"    ρ<0 در            : {a['frac_rho_negative']:.0%} از seedها")
-    print(f"    وارونگیِ خانواده‌ای : {a['frac_family_reversal']:.0%} از seedها")
-    print(f"    ρ روی میانگینِ seedها: {a['rho_of_seed_means']:+.2f}")
-    print(f"    π_san  (میانگین): {' < '.join(a['pi_san_of_seed_means'])}")
-    print(f"    π_faith(میانگین): {' > '.join(a['pi_faith_of_seed_means'])}")
-    print(f"\n    {'روش':22s} {'sim (mean±SD)':>16s} {'S (mean±SD)':>16s}")
+    print(f"  Summary of {a['K']} seeds")
+    print(f"    ρ of each seed      : {[round(v, 2) for v in a['rho_values']]}")
+    print(f"    ρ mean ± SD         : {a['rho_mean']:+.2f} ± {a['rho_sd']:.2f}   (range {a['rho_min']:+.2f} to {a['rho_max']:+.2f})")
+    print(f"    ρ<0 in              : {a['frac_rho_negative']:.0%} of seeds")
+    print(f"    family-level reversal : {a['frac_family_reversal']:.0%} of seeds")
+    print(f"    ρ on the seed means : {a['rho_of_seed_means']:+.2f}")
+    print(f"    π_san  (mean): {' < '.join(a['pi_san_of_seed_means'])}")
+    print(f"    π_faith(mean): {' > '.join(a['pi_faith_of_seed_means'])}")
+    print(f"\n    {'Method':22s} {'sim (mean±SD)':>16s} {'S (mean±SD)':>16s}")
     for m in METHODS:
         p = a["per_method"][m]
         print(f"    {m:22s} {p['sim_mean']:.3f} ± {p['sim_sd']:.3f}   {p['S_mean']:.3f} ± {p['S_sd']:.3f}")
     c = state.get("check_seed42_vs_representative")
     if c:
-        print(f"\n  کنترلِ seed 42 در برابرِ مدلِ نمایندهٔ مقاله: "
+        print(f"\n  Check of seed 42 against the representative model of the paper: "
               f"max|Δsim|={c['max_abs_diff_sim']:.3f}  max|ΔS|={c['max_abs_diff_S']:.3f}")
-    print(f"\n  ✅ ذخیره شد: {OUT_PATH}")
+    print(f"\n  ✅ Saved: {OUT_PATH}")
 
 
 if __name__ == "__main__":
     csv = sys.argv[1] if len(sys.argv) > 1 else os.path.join("data", "integrated_data_rebuilt.csv")
-    K = int(sys.argv[2]) if len(sys.argv) > 2 else 20   # [v2] پیش‌فرض ۲۰ مطابق مقاله
+    K = int(sys.argv[2]) if len(sys.argv) > 2 else 20   # [v2] default 20, as in the paper
     run(csv, K)
